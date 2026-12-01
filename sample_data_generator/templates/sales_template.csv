@@ -1,0 +1,1 @@
+sale_id,branch_id,sale_timestamp,payment_method,customer_segment,gross_amount,discount_amount,net_amount,total_items

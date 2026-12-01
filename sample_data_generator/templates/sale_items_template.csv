@@ -1,0 +1,1 @@
+sale_item_id,sale_id,branch_id,product_id,sale_date,quantity,unit_price,unit_cost,discount_amount,net_revenue,cogs

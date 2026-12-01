@@ -1,0 +1,1 @@
+"""InsightX backend application package."""
