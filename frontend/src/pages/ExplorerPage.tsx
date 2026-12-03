@@ -22,6 +22,7 @@ import {
 import { extractApiError } from "../api/client";
 import { AppShellOutletContext } from "../components/layout/AppShell";
 import { TimeframeKey } from "../components/layout/TopBar";
+import { useAuth } from "../contexts/AuthContext";
 import {
   BranchPerformanceItem,
   ExplorerColumnMeta,
@@ -63,11 +64,18 @@ function getLatestDate(series: RevenueTrendPoint[]): string | null {
 export const ExplorerPage: React.FC = () => {
   const { timeframe, setResolvedDateLabel } =
     useOutletContext<AppShellOutletContext>();
+  const { isBranchLocked, lockedBranchId } = useAuth();
 
   const [dataset, setDataset] = useState<ExplorerDatasetName>("sale_items");
   const [searchInput, setSearchInput] = useState<string>("");
   const [debouncedSearch, setDebouncedSearch] = useState<string>("");
-  const [branchId, setBranchId] = useState<string>("");
+  const [branchId, setBranchId] = useState<string>(() => lockedBranchId || "");
+
+  useEffect(() => {
+    if (isBranchLocked && lockedBranchId && branchId !== lockedBranchId) {
+      setBranchId(lockedBranchId);
+    }
+  }, [isBranchLocked, lockedBranchId, branchId]);
   const [category, setCategory] = useState<string>("");
   const [sortBy, setSortBy] = useState<string>("");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
@@ -281,13 +289,14 @@ export const ExplorerPage: React.FC = () => {
             <select
               aria-label="Filter by branch"
               value={branchId}
+              disabled={isBranchLocked}
               onChange={(e) => {
                 setBranchId(e.target.value);
                 setPage(1);
               }}
-              className="rounded-xl border border-borderc bg-elevated px-3 py-2 text-xs font-medium text-ink-primary focus:border-brand focus:outline-none"
+              className="rounded-xl border border-borderc bg-elevated px-3 py-2 text-xs font-medium text-ink-primary focus:border-brand focus:outline-none disabled:cursor-not-allowed disabled:opacity-80"
             >
-              <option value="">All branches</option>
+              {!isBranchLocked && <option value="">All branches</option>}
               {branches.map((b) => (
                 <option key={b.branch_id} value={b.branch_id}>
                   {b.branch_name}

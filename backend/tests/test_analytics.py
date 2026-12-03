@@ -55,6 +55,19 @@ def analytics_client(tmp_path: Path):
 
     app.dependency_overrides[get_db] = _override_get_db
     with TestClient(app) as client:
+        auth_resp = client.post(
+            "/api/auth/signup",
+            json={
+                "full_name": "Analytics Test Admin",
+                "email": "analytics.admin@insightx.in",
+                "password": "password123",
+                "role": "admin",
+            },
+        )
+        assert auth_resp.status_code == 201
+        client.headers.update(
+            {"Authorization": f"Bearer {auth_resp.json()['access_token']}"}
+        )
         yield client, TestingSessionLocal
     app.dependency_overrides.clear()
     test_engine.dispose()

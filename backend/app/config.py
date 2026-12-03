@@ -20,8 +20,11 @@ class Settings(BaseSettings):
         "mysql+pymysql://root:password@localhost:3306/insightx?charset=utf8mb4"
     )
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     CORS_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+    JWT_SECRET_KEY: str = "insightx-dev-secret-change-in-production-32bytes"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
 
     model_config = SettingsConfigDict(
         env_file=".env",

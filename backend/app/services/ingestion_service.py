@@ -863,6 +863,73 @@ def _compute_iqr_outliers(
     return total_outliers, notices
 
 
+def _assert_dataset_and_row_branch_scope(
+    spec: DatasetSpec,
+    cleaned_row: dict[str, Any] | None,
+    row_number: int,
+    allowed_branch_ids: list[str] | None,
+) -> None:
+    """Reject uploads/validations targeting branches outside the user's scope."""
+    if allowed_branch_ids is None:
+        return
+    if spec.name == "products":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: branch-scoped users cannot upload or modify the shared products catalog.",
+        )
+    if cleaned_row is None:
+        return
+    raw_branch = cleaned_row.get("branch_id")
+    if raw_branch is not None and str(raw_branch).strip():
+        branch_val = str(raw_branch).strip()
+        if branch_val not in allowed_branch_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"Access denied at row {row_number}: branch_id '{branch_val}' "
+                    f"is outside your assigned branch scope ({', '.join(allowed_branch_ids)})."
+                ),
+            )
+
+
+def _batch_branch_ids(db: Session, batch: UploadBatch) -> set[str]:
+    """Return distinct branch_ids referenced by records in an upload batch."""
+    if batch.entity_type == "products":
+        return set()
+    branch_ids: set[str] = set()
+    stmt = select(
+        UploadBatchRecord.cleaned_payload,
+        UploadBatchRecord.original_payload,
+    ).where(UploadBatchRecord.batch_id == batch.batch_id)
+    for cleaned_payload, original_payload in db.execute(stmt).yield_per(1000):
+        payload = cleaned_payload if isinstance(cleaned_payload, dict) else original_payload
+        if isinstance(payload, dict):
+            raw_branch = payload.get("branch_id")
+            if raw_branch is not None and str(raw_branch).strip():
+                branch_ids.add(str(raw_branch).strip())
+    return branch_ids
+
+
+def _assert_batch_in_scope(
+    db: Session,
+    batch: UploadBatch,
+    allowed_branch_ids: list[str] | None,
+) -> None:
+    """Verify that every record in an upload batch belongs to allowed_branch_ids."""
+    if allowed_branch_ids is None:
+        return
+    allowed_set = set(allowed_branch_ids)
+    batch_branches = _batch_branch_ids(db, batch)
+    if not batch_branches or not batch_branches.issubset(allowed_set):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Access denied: upload batch '{batch.batch_id}' is outside your "
+                f"assigned branch scope ({', '.join(allowed_branch_ids)})."
+            ),
+        )
+
+
 def validate_csv(
     *,
     db: Session,
@@ -870,9 +937,11 @@ def validate_csv(
     upload_file: UploadFile | None = None,
     upload_id: str | None = None,
     column_mapping: dict[str, str] | None = None,
+    allowed_branch_ids: list[str] | None = None,
 ) -> ValidationResponse:
     """Validate CSV structure, types, dates, casing, duplicates, FKs, and outliers."""
     spec = _require_dataset_spec(dataset_type)
+    _assert_dataset_and_row_branch_scope(spec, None, 0, allowed_branch_ids)
 
     if upload_file is not None:
         resolved_upload_id, csv_path, filename, _ = _stage_upload_file(upload_file)
@@ -975,6 +1044,9 @@ def validate_csv(
                     existing_pks=existing_pks,
                     seen_uniques=seen_uniques,
                     existing_uniques=existing_uniques,
+                )
+                _assert_dataset_and_row_branch_scope(
+                    spec, res["cleaned_row"], row_number, allowed_branch_ids
                 )
 
                 # Track cleanable transformations detected on this row
@@ -1129,9 +1201,11 @@ def import_csv(
     column_mapping: dict[str, str] | None = None,
     cleaning_rules: CleaningRules | None = None,
     uploaded_by: str | None = "system",
+    allowed_branch_ids: list[str] | None = None,
 ) -> ImportResponse:
     """Execute user-approved cleaning and import valid rows inside one atomic transaction."""
     spec = _require_dataset_spec(dataset_type)
+    _assert_dataset_and_row_branch_scope(spec, None, 0, allowed_branch_ids)
     rules = cleaning_rules or CleaningRules()
 
     transient_temp_path: Path | None = None
@@ -1232,6 +1306,9 @@ def import_csv(
                         existing_pks=existing_pks,
                         seen_uniques=seen_uniques,
                         existing_uniques=existing_uniques,
+                    )
+                    _assert_dataset_and_row_branch_scope(
+                        spec, res["cleaned_row"], row_number, allowed_branch_ids
                     )
 
                     if res["status"] == "cleaned":
@@ -1391,6 +1468,8 @@ def get_upload_history(
     batch_status: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    allowed_branch_ids: list[str] | None = None,
+    branch_id: str | None = None,
 ) -> UploadHistoryResponse:
     """Return paginated upload batch history ordered newest first."""
     base_stmt = select(UploadBatch)
@@ -1405,25 +1484,52 @@ def get_upload_history(
         base_stmt = base_stmt.where(UploadBatch.status == normalized_status)
         count_stmt = count_stmt.where(UploadBatch.status == normalized_status)
 
-    total = int(db.execute(count_stmt).scalar_one() or 0)
-    page = (
-        db.execute(
-            base_stmt.order_by(UploadBatch.created_at.desc())
-            .limit(limit)
-            .offset(offset)
+    if allowed_branch_ids is None and branch_id is None:
+        total = int(db.execute(count_stmt).scalar_one() or 0)
+        page = (
+            db.execute(
+                base_stmt.order_by(UploadBatch.created_at.desc())
+                .limit(limit)
+                .offset(offset)
+            )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
+        return UploadHistoryResponse(
+            items=[_batch_to_summary(b) for b in page],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    all_batches = (
+        db.execute(base_stmt.order_by(UploadBatch.created_at.desc())).scalars().all()
     )
+    allowed_set = set(allowed_branch_ids) if allowed_branch_ids is not None else None
+    filtered: list[UploadBatch] = []
+    for b in all_batches:
+        b_branches = _batch_branch_ids(db, b)
+        if allowed_set is not None:
+            if not b_branches or not b_branches.issubset(allowed_set):
+                continue
+        if branch_id is not None and branch_id not in b_branches:
+            continue
+        filtered.append(b)
+
+    page = filtered[offset : offset + limit]
     return UploadHistoryResponse(
         items=[_batch_to_summary(b) for b in page],
-        total=total,
+        total=len(filtered),
         limit=limit,
         offset=offset,
     )
 
 
-def get_upload_batch(db: Session, batch_id: str) -> UploadBatchSummary:
+def get_upload_batch(
+    db: Session,
+    batch_id: str,
+    allowed_branch_ids: list[str] | None = None,
+) -> UploadBatchSummary:
     """Return summary metadata for a single upload batch."""
     batch = db.get(UploadBatch, batch_id)
     if batch is None:
@@ -1431,6 +1537,7 @@ def get_upload_batch(db: Session, batch_id: str) -> UploadBatchSummary:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Upload batch '{batch_id}' not found.",
         )
+    _assert_batch_in_scope(db, batch, allowed_branch_ids)
     return _batch_to_summary(batch)
 
 
@@ -1441,6 +1548,7 @@ def get_batch_quality_report(
     record_status: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    allowed_branch_ids: list[str] | None = None,
 ) -> QualityReportResponse:
     """Return batch summary plus paginated original/cleaned/rejected row records."""
     batch = db.get(UploadBatch, batch_id)
@@ -1449,6 +1557,7 @@ def get_batch_quality_report(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Upload batch '{batch_id}' not found.",
         )
+    _assert_batch_in_scope(db, batch, allowed_branch_ids)
 
     base_stmt = select(UploadBatchRecord).where(UploadBatchRecord.batch_id == batch_id)
     count_stmt = select(func.count(UploadBatchRecord.record_id)).where(
@@ -1500,7 +1609,11 @@ def get_batch_quality_report(
     )
 
 
-def rollback_upload_batch(db: Session, batch_id: str) -> RollbackResponse:
+def rollback_upload_batch(
+    db: Session,
+    batch_id: str,
+    allowed_branch_ids: list[str] | None = None,
+) -> RollbackResponse:
     """Atomically delete ONLY domain rows inserted by this batch without affecting unrelated data."""
     batch = db.get(UploadBatch, batch_id)
     if batch is None:
@@ -1508,6 +1621,7 @@ def rollback_upload_batch(db: Session, batch_id: str) -> RollbackResponse:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Upload batch '{batch_id}' not found.",
         )
+    _assert_batch_in_scope(db, batch, allowed_branch_ids)
     if batch.status == "rolled_back":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

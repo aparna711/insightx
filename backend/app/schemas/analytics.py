@@ -16,6 +16,7 @@ class AnalyticsFilters(BaseModel):
     branch_id: str | None = None
     category: str | None = None
     product_id: str | None = None
+    allowed_branch_ids: list[str] | None = Field(default=None, exclude=True)
 
 
 class CoreKpiMetrics(BaseModel):

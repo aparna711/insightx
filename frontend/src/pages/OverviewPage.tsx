@@ -38,6 +38,7 @@ import { extractApiError } from "../api/client";
 import { KpiCard } from "../components/dashboard/KpiCard";
 import { AppShellOutletContext } from "../components/layout/AppShell";
 import { TimeframeKey } from "../components/layout/TopBar";
+import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../hooks/useTheme";
 import {
   AnalyticsQueryParams,
@@ -112,12 +113,21 @@ const OverviewSkeleton: React.FC = () => (
 export const OverviewPage: React.FC = () => {
   const { timeframe, setResolvedDateLabel, setDataVerified } =
     useOutletContext<AppShellOutletContext>();
+  const { isBranchLocked, lockedBranchId } = useAuth();
   const { resolvedTheme } = useTheme();
 
-  const [selectedBranchId, setSelectedBranchId] = useState<string>("");
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(
+    () => lockedBranchId || ""
+  );
   const [granularity, setGranularity] = useState<"day" | "week" | "month">("month");
   const [anchorEndDate, setAnchorEndDate] = useState<string | null>(null);
   const [anchorReady, setAnchorReady] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isBranchLocked && lockedBranchId && selectedBranchId !== lockedBranchId) {
+      setSelectedBranchId(lockedBranchId);
+    }
+  }, [isBranchLocked, lockedBranchId, selectedBranchId]);
 
   const [allBranches, setAllBranches] = useState<BranchPerformanceItem[]>([]);
   const [kpisData, setKpisData] = useState<DashboardKpisResponse | null>(null);
@@ -383,12 +393,15 @@ export const OverviewPage: React.FC = () => {
             <select
               id="branch-filter"
               value={selectedBranchId}
+              disabled={isBranchLocked}
               onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="cursor-pointer bg-transparent text-xs font-semibold text-ink-primary focus:outline-none"
+              className="cursor-pointer bg-transparent text-xs font-semibold text-ink-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-80"
             >
-              <option value="" className="bg-card text-ink-primary">
-                All branches ({allBranches.length || branches.length})
-              </option>
+              {!isBranchLocked && (
+                <option value="" className="bg-card text-ink-primary">
+                  All branches ({allBranches.length || branches.length})
+                </option>
+              )}
               {(allBranches.length ? allBranches : branches).map((b) => (
                 <option
                   key={b.branch_id}

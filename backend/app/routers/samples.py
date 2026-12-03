@@ -8,8 +8,14 @@ import zipfile
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import Branch
+from app.schemas.auth import BranchDirectoryItem, BranchDirectoryResponse
 
 from app.schemas.upload import SampleDatasetInfo, SampleListResponse
 from app.services.dataset_specs import (
@@ -83,6 +89,32 @@ def _resolve_download_target(
         )
 
     return file_path, filename
+
+
+@router.get("/branches", response_model=BranchDirectoryResponse)
+def list_available_branches(db: Session = Depends(get_db)) -> BranchDirectoryResponse:
+    """Return active supermarket branches for signup/demo role selection."""
+    rows = (
+        db.execute(
+            select(Branch)
+            .where(Branch.is_active.is_(True))
+            .order_by(Branch.branch_id.asc())
+        )
+        .scalars()
+        .all()
+    )
+    return BranchDirectoryResponse(
+        branches=[
+            BranchDirectoryItem(
+                branch_id=b.branch_id,
+                branch_name=b.branch_name,
+                city=b.city,
+                region=b.region,
+                store_format=b.store_format,
+            )
+            for b in rows
+        ]
+    )
 
 
 @router.get("/list", response_model=SampleListResponse)

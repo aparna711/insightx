@@ -339,6 +339,8 @@ def _load_branch_metrics_dataframe(
     )
     if filters.branch_id:
         stmt = stmt.where(Branch.branch_id == filters.branch_id)
+    elif filters.allowed_branch_ids is not None:
+        stmt = stmt.where(Branch.branch_id.in_(filters.allowed_branch_ids))
 
     rows = db.execute(stmt).all()
     if not rows:

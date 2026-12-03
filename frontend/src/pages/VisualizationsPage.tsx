@@ -36,6 +36,7 @@ import {
   fetchWastageAnalytics,
 } from "../api/intelligenceApi";
 import { AppShellOutletContext } from "../components/layout/AppShell";
+import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../hooks/useTheme";
 import {
   AnalyticsQueryParams,
@@ -58,13 +59,20 @@ const PIE_COLORS = ["#7565F6", "#27B78A", "#55A6F6", "#F4AD4E", "#EF4444", "#A85
 export const VisualizationsPage: React.FC = () => {
   const { timeframe, setResolvedDateLabel, setDataVerified } =
     useOutletContext<AppShellOutletContext>();
+  const { isBranchLocked, lockedBranchId } = useAuth();
   const { resolvedTheme } = useTheme();
 
-  const [branchId, setBranchId] = useState<string>("");
+  const [branchId, setBranchId] = useState<string>(() => lockedBranchId || "");
   const [category, setCategory] = useState<string>("");
   const [granularity, setGranularity] = useState<"day" | "week" | "month">("month");
   const [anchorEnd, setAnchorEnd] = useState<string | null>(null);
   const [anchorReady, setAnchorReady] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isBranchLocked && lockedBranchId && branchId !== lockedBranchId) {
+      setBranchId(lockedBranchId);
+    }
+  }, [isBranchLocked, lockedBranchId, branchId]);
 
   const [allBranches, setAllBranches] = useState<BranchPerformanceItem[]>([]);
   const [allCategories, setAllCategories] = useState<string[]>([]);
@@ -216,12 +224,15 @@ export const VisualizationsPage: React.FC = () => {
             <select
               aria-label="Filter by branch"
               value={branchId}
+              disabled={isBranchLocked}
               onChange={(e) => setBranchId(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-ink-primary focus:outline-none"
+              className="bg-transparent text-xs font-semibold text-ink-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-80"
             >
-              <option value="" className="bg-card">
-                All branches ({allBranches.length})
-              </option>
+              {!isBranchLocked && (
+                <option value="" className="bg-card">
+                  All branches ({allBranches.length})
+                </option>
+              )}
               {allBranches.map((b) => (
                 <option key={b.branch_id} value={b.branch_id} className="bg-card">
                   {b.branch_name} ({b.city})

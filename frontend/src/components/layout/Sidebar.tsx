@@ -4,6 +4,7 @@ import {
   BarChart3,
   FlaskConical,
   LayoutDashboard,
+  Lock,
   MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
@@ -14,6 +15,7 @@ import {
   Table2,
   UploadCloud,
 } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
 
 export interface NavItemConfig {
   label: string;
@@ -66,6 +68,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   collapsed,
   onToggleCollapse,
 }) => {
+  const { user, isBranchLocked } = useAuth();
+
+  const workspaceTitle = isBranchLocked
+    ? user?.assigned_branch_name || `Branch ${user?.assigned_branch_id}`
+    : user?.role === "regional_manager" && user.branch_scope.assigned_region
+      ? `${user.branch_scope.assigned_region} Region`
+      : "Supermarket Ops";
+
+  const workspaceSubtitle = isBranchLocked
+    ? `Locked: ${user?.assigned_branch_id} • INR (₹)`
+    : user?.branch_scope.read_only
+      ? "Read-Only • INR (₹)"
+      : "India Retail • INR (₹)";
+
   return (
     <aside
       style={{ width: collapsed ? 72 : 256 }}
@@ -112,18 +128,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           title="Supermarket Workspace"
         >
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#7565F6]/20 text-[#9185FF]">
-            <Store className="h-4 w-4" />
+            {isBranchLocked ? (
+              <Lock className="h-4 w-4 text-[#F4AD4E]" />
+            ) : (
+              <Store className="h-4 w-4" />
+            )}
           </div>
           {!collapsed && (
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-1.5">
                 <span className="truncate text-xs font-semibold text-white">
-                  Supermarket Ops
+                  {workspaceTitle}
                 </span>
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#27B78A]" />
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${
+                    isBranchLocked ? "bg-[#F4AD4E]" : "bg-[#27B78A]"
+                  }`}
+                />
               </div>
               <div className="truncate text-[11px] text-slate-400">
-                India Retail • INR (₹)
+                {workspaceSubtitle}
               </div>
             </div>
           )}

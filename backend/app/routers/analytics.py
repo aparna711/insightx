@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models import User
 from app.schemas.analytics import (
     AnalyticsFilters,
     BranchPerformanceResponse,
@@ -23,6 +24,11 @@ from app.schemas.analytics import (
     WastageAnalyticsResponse,
 )
 from app.services import analytics_service
+from app.services.auth_service import (
+    get_current_user,
+    resolve_allowed_branch_ids,
+    resolve_branch_scope,
+)
 
 router = APIRouter(prefix="/api")
 
@@ -43,14 +49,23 @@ def get_analytics_filters(
     product_id: str | None = Query(
         default=None, description="Filter by product ID (e.g., PRD0001)."
     ),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> AnalyticsFilters:
-    """Validate and package shared analytics query filters."""
+    """Validate and package shared analytics query filters with branch-level RBAC."""
+    scoped_branch_id = resolve_branch_scope(current_user, branch_id, db=db)
+    allowed_branch_ids = (
+        resolve_allowed_branch_ids(current_user, db)
+        if scoped_branch_id is None
+        else None
+    )
     return analytics_service.validate_filters(
         start_date=start_date,
         end_date=end_date,
-        branch_id=branch_id,
+        branch_id=scoped_branch_id,
         category=category,
         product_id=product_id,
+        allowed_branch_ids=allowed_branch_ids,
     )
 
 

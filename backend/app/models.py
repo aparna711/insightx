@@ -12,6 +12,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Enum as SAEnum,
     ForeignKey,
     Index,
     Integer,
@@ -56,6 +57,7 @@ class Branch(Base):
     wastage_records: Mapped[list[Wastage]] = relationship(back_populates="branch")
     complaints: Mapped[list[Complaint]] = relationship(back_populates="branch")
     replacements: Mapped[list[Replacement]] = relationship(back_populates="branch")
+    users: Mapped[list[User]] = relationship(back_populates="assigned_branch")
 
 
 class Product(Base):
@@ -381,3 +383,40 @@ class UploadBatchRecord(Base):
     )
 
     batch: Mapped[UploadBatch] = relationship(back_populates="records")
+
+
+USER_ROLES = ("admin", "regional_manager", "branch_manager", "analyst")
+
+
+class User(Base):
+    """Authenticated platform user with role and optional branch assignment."""
+
+    __tablename__ = "users"
+    __table_args__ = (MYSQL_TABLE_ARGS,)
+
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str] = mapped_column(
+        String(255), nullable=False, unique=True, index=True
+    )
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(
+        SAEnum(
+            *USER_ROLES,
+            name="user_role",
+            native_enum=False,
+            length=32,
+        ),
+        nullable=False,
+        default="analyst",
+        index=True,
+    )
+    assigned_branch_id: Mapped[str | None] = mapped_column(
+        String(32), ForeignKey("branches.branch_id"), nullable=True, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, server_default=func.now()
+    )
+
+    assigned_branch: Mapped[Branch | None] = relationship(back_populates="users")

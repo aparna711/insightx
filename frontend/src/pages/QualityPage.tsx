@@ -19,6 +19,7 @@ import {
   rollbackBatch,
 } from "../api/pipelineApi";
 import { QualityReportResponse, UploadBatchSummary } from "../types/pipeline";
+import { useAuth } from "../contexts/AuthContext";
 import { formatNumber, formatPercent } from "../utils/format";
 
 function sumErrorKeys(batches: UploadBatchSummary[], keys: string[]): number {
@@ -49,6 +50,9 @@ function statusBadge(status: string): string {
 }
 
 export const QualityPage: React.FC = () => {
+  const { user } = useAuth();
+  const canRollback = user?.branch_scope.can_rollback ?? true;
+  const canUpload = user?.branch_scope.can_upload ?? true;
   const [batches, setBatches] = useState<UploadBatchSummary[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -207,13 +211,15 @@ export const QualityPage: React.FC = () => {
             <RefreshCw className={`h-3.5 w-3.5 text-brand ${loading ? "animate-spin" : ""}`} />
             Refresh
           </button>
-          <Link
-            to="/upload"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#7565F6] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95"
-          >
-            <UploadCloud className="h-3.5 w-3.5" />
-            Upload CSV
-          </Link>
+          {canUpload && (
+            <Link
+              to="/upload"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#7565F6] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95"
+            >
+              <UploadCloud className="h-3.5 w-3.5" />
+              Upload CSV
+            </Link>
+          )}
         </div>
       </div>
 
@@ -426,7 +432,7 @@ export const QualityPage: React.FC = () => {
                             <Eye className="h-3 w-3 text-brand" />
                             Inspect
                           </button>
-                          {b.status !== "rolled_back" && b.inserted_rows > 0 && (
+                          {b.status !== "rolled_back" && b.inserted_rows > 0 && canRollback && (
                             <button
                               type="button"
                               disabled={rollingBackId === b.batch_id}

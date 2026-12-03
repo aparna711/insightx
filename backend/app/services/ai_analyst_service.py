@@ -168,18 +168,34 @@ def _generate_query_plan(req: AiAskRequest) -> StructuredQueryPlan:
 
 
 def _validate_and_normalize_plan(
-    plan: StructuredQueryPlan, req: AiAskRequest
+    plan: StructuredQueryPlan,
+    req: AiAskRequest,
+    scoped_branch_id: str | None = None,
+    allowed_branch_ids: list[str] | None = None,
 ) -> StructuredQueryPlan:
     """Enforce strict allowlist rules and merge explicit UI filters."""
     if plan.intent != "query":
         return plan
 
+    # Enforce branch-level RBAC before executing any database query
+    effective_branch_id = plan.filters.branch_id or req.branch_id
+    effective_city = plan.filters.city
+    if scoped_branch_id is not None and allowed_branch_ids is not None and len(allowed_branch_ids) == 1:
+        # Strict single-branch scope (e.g. branch_manager): always lock to assigned branch
+        effective_branch_id = scoped_branch_id
+        effective_city = None
+    elif scoped_branch_id is not None:
+        effective_branch_id = scoped_branch_id
+    elif allowed_branch_ids is not None and effective_branch_id not in allowed_branch_ids:
+        effective_branch_id = None
+        effective_city = None
+
     # Merge explicit UI filters if not overridden in plan
     merged_filters = PlanFilters(
         start_date=plan.filters.start_date or req.start_date,
         end_date=plan.filters.end_date or req.end_date,
-        branch_id=plan.filters.branch_id or req.branch_id,
-        city=plan.filters.city,
+        branch_id=effective_branch_id,
+        city=effective_city,
         category=plan.filters.category or req.category,
         product_id=plan.filters.product_id or req.product_id,
     )
@@ -253,7 +269,9 @@ def _to_float_or_int(val: Any, is_int: bool = False) -> Any:
 
 
 def _execute_validated_plan(
-    db: Session, plan: StructuredQueryPlan
+    db: Session,
+    plan: StructuredQueryPlan,
+    allowed_branch_ids: list[str] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]], str, AiChartConfig | None]:
     """Compile and execute a strictly read-only parameterized SQLAlchemy query."""
     f = plan.filters
@@ -295,6 +313,8 @@ def _execute_validated_plan(
             conds.append(date_col <= f.end_date)
     if f.branch_id:
         conds.append(getattr(model, "branch_id") == f.branch_id)
+    elif allowed_branch_ids is not None:
+        conds.append(getattr(model, "branch_id").in_(allowed_branch_ids))
     if f.city:
         conds.append(Branch.city == f.city)
     if f.category and base != "sales":
@@ -576,10 +596,20 @@ def _synthesize_answer(
         ) from exc
 
 
-def ask_ai_analyst(db: Session, req: AiAskRequest) -> AiAskResponse:
+def ask_ai_analyst(
+    db: Session,
+    req: AiAskRequest,
+    scoped_branch_id: str | None = None,
+    allowed_branch_ids: list[str] | None = None,
+) -> AiAskResponse:
     """Execute the full 5-step grounded AI Data Analyst pipeline."""
     raw_plan = _generate_query_plan(req)
-    plan = _validate_and_normalize_plan(raw_plan, req)
+    plan = _validate_and_normalize_plan(
+        raw_plan,
+        req,
+        scoped_branch_id=scoped_branch_id,
+        allowed_branch_ids=allowed_branch_ids,
+    )
 
     if plan.intent != "query":
         clarify_msg = (
@@ -609,7 +639,7 @@ def ask_ai_analyst(db: Session, req: AiAskRequest) -> AiAskResponse:
         )
 
     columns, verified_rows, audit_summary, chart_config = _execute_validated_plan(
-        db, plan
+        db, plan, allowed_branch_ids=allowed_branch_ids
     )
     verified_summary, interpretation, follow_ups = _synthesize_answer(
         question=req.question,

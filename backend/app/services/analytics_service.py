@@ -150,6 +150,7 @@ def validate_filters(
     branch_id: str | None,
     category: str | None,
     product_id: str | None,
+    allowed_branch_ids: list[str] | None = None,
 ) -> AnalyticsFilters:
     """Validate query filter combinations and return normalized AnalyticsFilters."""
     if start_date and end_date and start_date > end_date:
@@ -163,6 +164,7 @@ def validate_filters(
         branch_id=branch_id.strip() if branch_id and branch_id.strip() else None,
         category=category.strip() if category and category.strip() else None,
         product_id=product_id.strip() if product_id and product_id.strip() else None,
+        allowed_branch_ids=allowed_branch_ids,
     )
 
 
@@ -175,6 +177,8 @@ def _sale_timestamp_conditions(filters: AnalyticsFilters) -> list[Any]:
         conds.append(Sale.sale_timestamp < datetime.combine(next_day, time.min))
     if filters.branch_id:
         conds.append(Sale.branch_id == filters.branch_id)
+    elif filters.allowed_branch_ids is not None:
+        conds.append(Sale.branch_id.in_(filters.allowed_branch_ids))
     return conds
 
 
@@ -188,6 +192,8 @@ def _date_and_branch_conditions(
         conds.append(date_col <= filters.end_date)
     if filters.branch_id:
         conds.append(branch_col == filters.branch_id)
+    elif filters.allowed_branch_ids is not None:
+        conds.append(branch_col.in_(filters.allowed_branch_ids))
     return conds
 
 
@@ -835,6 +841,8 @@ def get_branch_performance(
     )
     if filters.branch_id:
         stmt = stmt.where(Branch.branch_id == filters.branch_id)
+    elif filters.allowed_branch_ids is not None:
+        stmt = stmt.where(Branch.branch_id.in_(filters.allowed_branch_ids))
 
     rows = db.execute(stmt).all()
     branches: list[BranchPerformanceItem] = []
@@ -1159,6 +1167,8 @@ def get_wastage_analytics(
     )
     if filters.branch_id:
         br_stmt = br_stmt.where(Branch.branch_id == filters.branch_id)
+    elif filters.allowed_branch_ids is not None:
+        br_stmt = br_stmt.where(Branch.branch_id.in_(filters.allowed_branch_ids))
     by_br_rows = db.execute(br_stmt).all()
 
     # By Reason
@@ -1413,6 +1423,8 @@ def get_complaints_analytics(
     )
     if filters.branch_id:
         br_stmt = br_stmt.where(Branch.branch_id == filters.branch_id)
+    elif filters.allowed_branch_ids is not None:
+        br_stmt = br_stmt.where(Branch.branch_id.in_(filters.allowed_branch_ids))
     br_rows = db.execute(br_stmt).all()
 
     # Trend
@@ -1877,8 +1889,11 @@ def get_explorer_records(
                 conds.append(cfg["date_col"] >= filters.start_date)
             if filters.end_date:
                 conds.append(cfg["date_col"] <= filters.end_date)
-        if cfg["branch_col"] is not None and filters.branch_id:
-            conds.append(cfg["branch_col"] == filters.branch_id)
+        if cfg["branch_col"] is not None:
+            if filters.branch_id:
+                conds.append(cfg["branch_col"] == filters.branch_id)
+            elif filters.allowed_branch_ids is not None:
+                conds.append(cfg["branch_col"].in_(filters.allowed_branch_ids))
         if cfg["product_col"] is not None and filters.product_id:
             conds.append(cfg["product_col"] == filters.product_id)
         if filters.category:

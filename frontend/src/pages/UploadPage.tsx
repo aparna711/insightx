@@ -33,6 +33,7 @@ import {
   SampleDatasetInfo,
   ValidationResponse,
 } from "../types/pipeline";
+import { useAuth } from "../contexts/AuthContext";
 import { formatNumber } from "../utils/format";
 
 const DEFAULT_RULES: CleaningRules = {
@@ -52,6 +53,8 @@ function formatBytes(bytes: number): string {
 }
 
 export const UploadPage: React.FC = () => {
+  const { user, isBranchLocked, lockedBranchId } = useAuth();
+  const isReadOnly = user?.branch_scope.read_only ?? false;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [samples, setSamples] = useState<SampleDatasetInfo[]>([]);
@@ -295,6 +298,26 @@ export const UploadPage: React.FC = () => {
       </section>
 
       {/* Two-Column Upload & Validation Promise */}
+      {isReadOnly && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#F4AD4E]/35 bg-[#F4AD4E]/10 px-4 py-3 text-xs text-[#F4AD4E]">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>
+            Read-only <strong>Analyst</strong> account: you can download sample CSVs and
+            inspect Data Quality, while CSV ingestion and batch rollback require{" "}
+            <strong>Admin</strong>, <strong>Regional Manager</strong>, or{" "}
+            <strong>Branch Manager</strong> permissions.
+          </span>
+        </div>
+      )}
+      {isBranchLocked && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-[#7565F6]/30 bg-[#7565F6]/10 px-4 py-3 text-xs text-ink-primary">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#7565F6]" />
+          <span>
+            Branch-scoped upload active: CSV rows uploaded here must belong exclusively
+            to your assigned branch <strong>{lockedBranchId}</strong>.
+          </span>
+        </div>
+      )}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left Card: 1. Select and upload */}
         <div className="insightx-card rounded-2xl p-6 lg:col-span-7">

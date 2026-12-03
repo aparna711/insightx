@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models import User
 from app.routers.analytics import get_analytics_filters
 from app.schemas.analytics import AnalyticsFilters
 from app.schemas.stats import (
@@ -18,6 +19,7 @@ from app.schemas.stats import (
     HypothesisTestResponse,
 )
 from app.services import stats_service
+from app.services.auth_service import get_current_user
 
 router = APIRouter(prefix="/api/statistics", tags=["statistics"])
 
@@ -65,7 +67,9 @@ def correlation_analysis(
 
 
 @router.get("/hypothesis-presets", response_model=list[HypothesisPresetItem])
-def hypothesis_presets() -> list[HypothesisPresetItem]:
+def hypothesis_presets(
+    _current_user: User = Depends(get_current_user),
+) -> list[HypothesisPresetItem]:
     """Return suggested retail business hypothesis tests."""
     return stats_service.get_hypothesis_presets()
 
