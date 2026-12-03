@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --bg-canvas: #f7f8fc;
+  --bg-card: #ffffff;
+  --bg-elevated: #f1f4fa;
+  --text-primary: #20283a;
+  --text-secondary: #8490a5;
+  --border-subtle: #e4e8f2;
+  --color-brand: #7565f6;
+  --color-brand-soft: rgba(117, 101, 246, 0.12);
+  --color-emerald: #27b78a;
+  --color-emerald-soft: rgba(39, 183, 138, 0.12);
+  --color-sky: #55a6f6;
+  --color-amber: #f4ad4e;
+  --color-rose: #ef4444;
+  --chart-grid: #e8ecf4;
+  --chart-axis: #8490a5;
+  --card-shadow: 0 1px 2px rgba(16, 23, 42, 0.04), 0 4px 14px rgba(16, 23, 42, 0.03);
+}
+
+html.dark {
+  color-scheme: dark;
+  --bg-canvas: #0b1020;
+  --bg-card: #151e31;
+  --bg-elevated: #1b263b;
+  --text-primary: #f4f6fc;
+  --text-secondary: #9aa8bd;
+  --border-subtle: #263249;
+  --color-brand: #9185ff;
+  --color-brand-soft: rgba(145, 133, 255, 0.16);
+  --color-emerald: #27b78a;
+  --color-emerald-soft: rgba(39, 183, 138, 0.16);
+  --color-sky: #55a6f6;
+  --color-amber: #f4ad4e;
+  --color-rose: #f87171;
+  --chart-grid: #222e46;
+  --chart-axis: #9aa8bd;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+
+* {
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+  transition-duration: 200ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+body {
+  font-family: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.insightx-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--card-shadow);
+}
