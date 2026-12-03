@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 from app.config import settings
 from app.database import check_db_connection, init_db
+from app.routers import analytics
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(analytics.router)
+
+
+@app.exception_handler(OperationalError)
+async def sqlalchemy_operational_error_handler(
+    _request: Request, exc: OperationalError
+) -> JSONResponse:
+    """Return a clear 503 response when the database is unreachable or misconfigured."""
+    logger.error("Database operational error: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={
+            "detail": (
+                "Database connection failed. Check DATABASE_URL in backend/.env "
+                "and verify MySQL is running."
+            )
+        },
+    )
 
 
 @app.get("/api/health", tags=["system"])
