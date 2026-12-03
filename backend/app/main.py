@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.config import settings
 from app.database import check_db_connection, init_db
-from app.routers import analytics, samples, upload
+from app.routers import ai_analyst, analytics, samples, stats, upload
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,8 @@ app.add_middleware(
 app.include_router(samples.router)
 app.include_router(upload.router)
 app.include_router(analytics.router)
+app.include_router(stats.router)
+app.include_router(ai_analyst.router)
 
 
 @app.exception_handler(OperationalError)
