@@ -20,11 +20,23 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.models import UploadBatch, UploadBatchRecord
+from app.models import (
+    Branch,
+    Complaint,
+    Inventory,
+    Product,
+    Replacement,
+    Sale,
+    SaleItem,
+    UploadBatch,
+    UploadBatchRecord,
+    User,
+    Wastage,
+)
 from app.schemas.upload import (
     BatchRecordAudit,
     CleaningRules,
@@ -480,14 +492,22 @@ def _parse_cell(
         return None, reasons, clean_notices
 
     if col.dtype == "str":
-        if col.max_length is not None and len(val) > col.max_length:
-            reasons.append(
-                f"Value in '{col.name}' exceeds max length {col.max_length} (got {len(val)})"
-            )
-            return None, reasons, clean_notices
         if col.canonical_values is not None:
             canon = col.canonical_values.get(val.casefold())
-            if canon is not None and val != canon:
+            if canon is None and "/" in val:
+                parts = [p.strip() for p in val.split("/") if p.strip()]
+                if len(parts) >= 2 and all(
+                    p.casefold() in col.canonical_values for p in parts
+                ):
+                    canon = col.canonical_values[parts[0].casefold()]
+                    clean_notices.append(
+                        (
+                            "slash_sample_option",
+                            f"Resolved '/' option on '{col.name}': '{val}' -> '{canon}'",
+                        )
+                    )
+                    val = canon
+            elif canon is not None and val != canon:
                 if rules.normalize_casing:
                     clean_notices.append(
                         (
@@ -500,79 +520,129 @@ def _parse_cell(
                     reasons.append(
                         f"Inconsistent casing on '{col.name}': '{val}' (expected '{canon}')"
                     )
+        if col.max_length is not None and len(val) > col.max_length:
+            reasons.append(
+                f"Value in '{col.name}' exceeds max length {col.max_length} (got {len(val)})"
+            )
+            return None, reasons, clean_notices
         return val, reasons, clean_notices
 
     if col.dtype == "int":
-        strict_match = re.fullmatch(r"[+-]?\d+", val)
-        cleaned_int_str = val
-        if not strict_match:
-            candidate = CURRENCY_STRIP_RE.sub("", val)
-            if re.fullmatch(r"[+-]?\d+", candidate):
-                if rules.strip_currency_symbols:
-                    clean_notices.append(
-                        (
-                            "dirty_numeric_formatting",
-                            f"Stripped formatting on '{col.name}': '{val}' -> '{candidate}'",
-                        )
-                    )
-                    cleaned_int_str = candidate
+        raw_candidates = [val]
+        if "/" in val and not re.fullmatch(r"[+-]?\d+", CURRENCY_STRIP_RE.sub("", val)):
+            parts = [p.strip() for p in val.split("/") if p.strip()]
+            if len(parts) >= 2:
+                raw_candidates = parts
+
+        parsed_ints: list[int] = []
+        multi_failed = False
+        for idx_part, part_val in enumerate(raw_candidates):
+            strict_match = re.fullmatch(r"[+-]?\d+", part_val)
+            cleaned_int_str = part_val
+            if not strict_match:
+                candidate = CURRENCY_STRIP_RE.sub("", part_val)
+                if re.fullmatch(r"[+-]?\d+", candidate):
+                    if rules.strip_currency_symbols:
+                        if idx_part == 0:
+                            clean_notices.append(
+                                (
+                                    "dirty_numeric_formatting",
+                                    f"Stripped formatting on '{col.name}': '{part_val}' -> '{candidate}'",
+                                )
+                            )
+                        cleaned_int_str = candidate
+                    else:
+                        reasons.append(f"Type mismatch on integer '{col.name}': '{val}'")
+                        return None, reasons, clean_notices
                 else:
-                    reasons.append(f"Type mismatch on integer '{col.name}': '{val}'")
-                    return None, reasons, clean_notices
-            else:
-                reasons.append(f"Type mismatch on integer '{col.name}': '{val}'")
+                    multi_failed = True
+                    break
+            p_int = int(cleaned_int_str)
+            if col.strictly_positive and p_int <= 0:
+                reasons.append(f"'{col.name}' must be > 0 (got {p_int})")
                 return None, reasons, clean_notices
-        parsed_int = int(cleaned_int_str)
-        if col.strictly_positive and parsed_int <= 0:
-            reasons.append(f"'{col.name}' must be > 0 (got {parsed_int})")
+            if col.min_value is not None and p_int < col.min_value:
+                reasons.append(f"'{col.name}' must be >= {col.min_value} (got {p_int})")
+                return None, reasons, clean_notices
+            if col.max_value is not None and p_int > col.max_value:
+                reasons.append(f"'{col.name}' must be <= {col.max_value} (got {p_int})")
+                return None, reasons, clean_notices
+            parsed_ints.append(p_int)
+
+        if multi_failed or not parsed_ints:
+            reasons.append(f"Type mismatch on integer '{col.name}': '{val}'")
             return None, reasons, clean_notices
-        if col.min_value is not None and parsed_int < col.min_value:
-            reasons.append(f"'{col.name}' must be >= {col.min_value} (got {parsed_int})")
-            return None, reasons, clean_notices
-        if col.max_value is not None and parsed_int > col.max_value:
-            reasons.append(f"'{col.name}' must be <= {col.max_value} (got {parsed_int})")
-            return None, reasons, clean_notices
-        return parsed_int, reasons, clean_notices
+        if len(raw_candidates) >= 2:
+            clean_notices.append(
+                (
+                    "slash_sample_option",
+                    f"Resolved '/' option on '{col.name}': '{val}' -> '{parsed_ints[0]}'",
+                )
+            )
+        return parsed_ints[0], reasons, clean_notices
 
     if col.dtype == "decimal":
-        cleaned_dec_str = val
-        try:
-            parsed_dec = Decimal(val)
-            if not parsed_dec.is_finite():
-                raise InvalidOperation("non-finite decimal")
-        except InvalidOperation:
-            candidate = CURRENCY_STRIP_RE.sub("", val)
+        def _try_decimal(item: str) -> tuple[Decimal | None, bool]:
             try:
-                parsed_dec = Decimal(candidate)
-                if not parsed_dec.is_finite():
+                d = Decimal(item)
+                if not d.is_finite():
                     raise InvalidOperation("non-finite decimal")
+                return d, False
+            except InvalidOperation:
+                cand = CURRENCY_STRIP_RE.sub("", item)
+                try:
+                    d = Decimal(cand)
+                    if not d.is_finite():
+                        raise InvalidOperation("non-finite decimal")
+                    return d, True
+                except InvalidOperation:
+                    return None, False
+
+        raw_candidates = [val]
+        single_dec, _ = _try_decimal(val)
+        if single_dec is None and "/" in val:
+            parts = [p.strip() for p in val.split("/") if p.strip()]
+            if len(parts) >= 2:
+                raw_candidates = parts
+
+        parsed_decs: list[Decimal] = []
+        for idx_part, part_val in enumerate(raw_candidates):
+            p_dec, stripped_fmt = _try_decimal(part_val)
+            if p_dec is None:
+                reasons.append(f"Type mismatch on decimal '{col.name}': '{val}'")
+                return None, reasons, clean_notices
+            if stripped_fmt:
                 if rules.strip_currency_symbols:
-                    clean_notices.append(
-                        (
-                            "dirty_numeric_formatting",
-                            f"Stripped currency/comma formatting on '{col.name}': '{val}' -> '{candidate}'",
+                    if idx_part == 0:
+                        clean_notices.append(
+                            (
+                                "dirty_numeric_formatting",
+                                f"Stripped currency/comma formatting on '{col.name}': '{part_val}' -> '{p_dec}'",
+                            )
                         )
-                    )
-                    cleaned_dec_str = candidate
                 else:
                     reasons.append(f"Type mismatch on decimal '{col.name}': '{val}'")
                     return None, reasons, clean_notices
-            except InvalidOperation:
-                reasons.append(f"Type mismatch on decimal '{col.name}': '{val}'")
+            float_val = float(p_dec)
+            if col.strictly_positive and p_dec <= 0:
+                reasons.append(f"'{col.name}' must be > 0 (got {p_dec})")
                 return None, reasons, clean_notices
+            if col.min_value is not None and float_val < col.min_value:
+                reasons.append(f"'{col.name}' must be >= {col.min_value} (got {p_dec})")
+                return None, reasons, clean_notices
+            if col.max_value is not None and float_val > col.max_value:
+                reasons.append(f"'{col.name}' must be <= {col.max_value} (got {p_dec})")
+                return None, reasons, clean_notices
+            parsed_decs.append(p_dec)
 
-        parsed_dec = Decimal(cleaned_dec_str)
-        float_val = float(parsed_dec)
-        if col.strictly_positive and parsed_dec <= 0:
-            reasons.append(f"'{col.name}' must be > 0 (got {parsed_dec})")
-            return None, reasons, clean_notices
-        if col.min_value is not None and float_val < col.min_value:
-            reasons.append(f"'{col.name}' must be >= {col.min_value} (got {parsed_dec})")
-            return None, reasons, clean_notices
-        if col.max_value is not None and float_val > col.max_value:
-            reasons.append(f"'{col.name}' must be <= {col.max_value} (got {parsed_dec})")
-            return None, reasons, clean_notices
-        return parsed_dec, reasons, clean_notices
+        if len(raw_candidates) >= 2:
+            clean_notices.append(
+                (
+                    "slash_sample_option",
+                    f"Resolved '/' option on '{col.name}': '{val}' -> '{parsed_decs[0]}'",
+                )
+            )
+        return parsed_decs[0], reasons, clean_notices
 
     if col.dtype == "bool":
         lowered = val.casefold()
@@ -590,52 +660,109 @@ def _parse_cell(
                         ("inconsistent_casing", f"Normalized boolean '{col.name}': '{val}' -> 'false'")
                     )
             return False, reasons, clean_notices
+        if "/" in val:
+            parts = [p.strip() for p in val.split("/") if p.strip()]
+            if len(parts) >= 2 and all(
+                p.casefold() in (BOOL_TRUE | BOOL_FALSE) for p in parts
+            ):
+                resolved_bool = parts[0].casefold() in BOOL_TRUE
+                clean_notices.append(
+                    (
+                        "slash_sample_option",
+                        f"Resolved '/' option on '{col.name}': '{val}' -> '{str(resolved_bool).lower()}'",
+                    )
+                )
+                return resolved_bool, reasons, clean_notices
         reasons.append(f"Invalid boolean value on '{col.name}': '{val}'")
         return None, reasons, clean_notices
 
     if col.dtype == "date":
-        try:
-            return datetime.strptime(val, "%Y-%m-%d").date(), reasons, clean_notices
-        except ValueError:
-            for fmt in DATE_FORMATS_FLEXIBLE:
-                try:
-                    parsed_dt = datetime.strptime(val, fmt).date()
-                    if rules.parse_flexible_dates:
-                        clean_notices.append(
-                            (
-                                "non_iso_date",
-                                f"Normalized date '{col.name}': '{val}' -> '{parsed_dt.isoformat()}'",
-                            )
+        def _try_date(item: str) -> tuple[date | None, bool]:
+            try:
+                return datetime.strptime(item, "%Y-%m-%d").date(), False
+            except ValueError:
+                for fmt in DATE_FORMATS_FLEXIBLE:
+                    try:
+                        return datetime.strptime(item, fmt).date(), True
+                    except ValueError:
+                        continue
+                return None, False
+
+        parsed_dt, is_flex = _try_date(val)
+        if parsed_dt is not None:
+            if is_flex:
+                if rules.parse_flexible_dates:
+                    clean_notices.append(
+                        (
+                            "non_iso_date",
+                            f"Normalized date '{col.name}': '{val}' -> '{parsed_dt.isoformat()}'",
                         )
-                        return parsed_dt, reasons, clean_notices
-                    reasons.append(f"Non-ISO date format on '{col.name}': '{val}'")
-                    return None, reasons, clean_notices
-                except ValueError:
-                    continue
-            reasons.append(f"Invalid date on '{col.name}': '{val}'")
-            return None, reasons, clean_notices
+                    )
+                    return parsed_dt, reasons, clean_notices
+                reasons.append(f"Non-ISO date format on '{col.name}': '{val}'")
+                return None, reasons, clean_notices
+            return parsed_dt, reasons, clean_notices
+
+        if "/" in val:
+            parts = [p.strip() for p in val.split("/") if p.strip()]
+            if len(parts) >= 2:
+                multi_dates = [_try_date(p) for p in parts]
+                if all(d is not None and (not flex or rules.parse_flexible_dates) for d, flex in multi_dates):
+                    first_d = multi_dates[0][0]
+                    clean_notices.append(
+                        (
+                            "slash_sample_option",
+                            f"Resolved '/' option on '{col.name}': '{val}' -> '{first_d.isoformat()}'",  # type: ignore[union-attr]
+                        )
+                    )
+                    return first_d, reasons, clean_notices
+
+        reasons.append(f"Invalid date on '{col.name}': '{val}'")
+        return None, reasons, clean_notices
 
     if col.dtype == "datetime":
-        try:
-            return datetime.strptime(val, "%Y-%m-%d %H:%M:%S"), reasons, clean_notices
-        except ValueError:
-            for fmt in DATETIME_FORMATS_FLEXIBLE:
-                try:
-                    parsed_dt = datetime.strptime(val, fmt)
-                    if rules.parse_flexible_dates:
-                        clean_notices.append(
-                            (
-                                "non_iso_date",
-                                f"Normalized datetime '{col.name}': '{val}' -> '{parsed_dt.strftime('%Y-%m-%d %H:%M:%S')}'",
-                            )
+        def _try_datetime(item: str) -> tuple[datetime | None, bool]:
+            try:
+                return datetime.strptime(item, "%Y-%m-%d %H:%M:%S"), False
+            except ValueError:
+                for fmt in DATETIME_FORMATS_FLEXIBLE:
+                    try:
+                        return datetime.strptime(item, fmt), True
+                    except ValueError:
+                        continue
+                return None, False
+
+        parsed_dt, is_flex = _try_datetime(val)
+        if parsed_dt is not None:
+            if is_flex:
+                if rules.parse_flexible_dates:
+                    clean_notices.append(
+                        (
+                            "non_iso_date",
+                            f"Normalized datetime '{col.name}': '{val}' -> '{parsed_dt.strftime('%Y-%m-%d %H:%M:%S')}'",
                         )
-                        return parsed_dt, reasons, clean_notices
-                    reasons.append(f"Non-ISO datetime format on '{col.name}': '{val}'")
-                    return None, reasons, clean_notices
-                except ValueError:
-                    continue
-            reasons.append(f"Invalid datetime on '{col.name}': '{val}'")
-            return None, reasons, clean_notices
+                    )
+                    return parsed_dt, reasons, clean_notices
+                reasons.append(f"Non-ISO datetime format on '{col.name}': '{val}'")
+                return None, reasons, clean_notices
+            return parsed_dt, reasons, clean_notices
+
+        if "/" in val:
+            parts = [p.strip() for p in val.split("/") if p.strip()]
+            if len(parts) >= 2:
+                multi_dts = [_try_datetime(p) for p in parts]
+                if all(d is not None and (not flex or rules.parse_flexible_dates) for d, flex in multi_dts):
+                    first_dt = multi_dts[0][0]
+                    clean_notices.append(
+                        (
+                            "slash_sample_option",
+                            f"Resolved '/' option on '{col.name}': '{val}' -> '{first_dt.strftime('%Y-%m-%d %H:%M:%S')}'",  # type: ignore[union-attr]
+                        )
+                    )
+                    return first_dt, reasons, clean_notices
+
+        reasons.append(f"Invalid datetime on '{col.name}': '{val}'")
+        return None, reasons, clean_notices
 
     return val, reasons, clean_notices
 
@@ -1134,6 +1261,12 @@ def validate_csv(
             "Strip Currency Symbols & Thousands Commas",
             "Clean formatted numbers like '₹1,250.00' into numeric decimals.",
         ),
+        (
+            "normalize_casing",
+            "slash_sample_option",
+            "Resolve '/' Multi-Option Sample Values",
+            "Select the primary valid value from '/' separated options (e.g. 'UPI/Card/Cash' -> 'UPI').",
+        ),
     ]
     for rule_key, issue_key, title, desc in action_catalog:
         affected = clean_action_counts.get(issue_key, 0)
@@ -1314,7 +1447,9 @@ def import_csv(
                     if res["status"] == "cleaned":
                         cleaned_rows += 1
                         inserted_rows += 1
-                        target_inserts.append(res["cleaned_row"])
+                        row_to_insert = dict(res["cleaned_row"])
+                        row_to_insert["upload_batch_id"] = batch_id
+                        target_inserts.append(row_to_insert)
                         audit_inserts.append(
                             {
                                 "batch_id": batch_id,
@@ -1609,6 +1744,99 @@ def get_batch_quality_report(
     )
 
 
+CHILD_FK_DEPENDENCIES: dict[str, list[tuple[type[Any], Any, str]]] = {
+    "branches": [
+        (SaleItem, SaleItem.branch_id, "sale_items"),
+        (Sale, Sale.branch_id, "sales"),
+        (Inventory, Inventory.branch_id, "inventory"),
+        (Wastage, Wastage.branch_id, "wastage"),
+        (Complaint, Complaint.branch_id, "complaints"),
+        (Replacement, Replacement.branch_id, "replacements"),
+        (User, User.assigned_branch_id, "users"),
+    ],
+    "products": [
+        (SaleItem, SaleItem.product_id, "sale_items"),
+        (Inventory, Inventory.product_id, "inventory"),
+        (Wastage, Wastage.product_id, "wastage"),
+        (Complaint, Complaint.product_id, "complaints"),
+        (Replacement, Replacement.product_id, "replacements"),
+    ],
+    "sales": [
+        (SaleItem, SaleItem.sale_id, "sale_items"),
+        (Complaint, Complaint.sale_id, "complaints"),
+        (Replacement, Replacement.sale_id, "replacements"),
+    ],
+    "complaints": [
+        (Replacement, Replacement.complaint_id, "replacements"),
+    ],
+}
+
+SAFE_DELETE_ORDER: tuple[type[Any], ...] = (
+    Replacement,
+    Complaint,
+    Wastage,
+    Inventory,
+    SaleItem,
+    Sale,
+    Product,
+    Branch,
+)
+
+
+def _find_external_fk_conflicts(
+    db: Session,
+    *,
+    entity_type: str,
+    batch_id: str,
+    parent_ids: list[str],
+) -> list[str]:
+    """Detect child rows in OTHER batches (or unbatched) referencing parent_ids."""
+    deps = CHILD_FK_DEPENDENCIES.get(entity_type, [])
+    if not deps or not parent_ids:
+        return []
+
+    conflict_summaries: list[str] = []
+    for child_model, fk_col, child_name in deps:
+        batch_counts: Counter[str] = Counter()
+        for idx in range(0, len(parent_ids), 500):
+            id_slice = parent_ids[idx : idx + 500]
+            if hasattr(child_model, "upload_batch_id"):
+                rows = db.execute(
+                    select(child_model.upload_batch_id, func.count())
+                    .where(
+                        fk_col.in_(id_slice),
+                        or_(
+                            child_model.upload_batch_id.is_(None),
+                            child_model.upload_batch_id != batch_id,
+                        ),
+                    )
+                    .group_by(child_model.upload_batch_id)
+                ).all()
+                for dep_batch_id, cnt in rows:
+                    label = str(dep_batch_id) if dep_batch_id else "unbatched"
+                    batch_counts[label] += int(cnt or 0)
+            else:
+                cnt = int(
+                    db.execute(
+                        select(func.count())
+                        .select_from(child_model)
+                        .where(fk_col.in_(id_slice))
+                    ).scalar_one()
+                    or 0
+                )
+                if cnt > 0:
+                    batch_counts["user_assignments"] += cnt
+
+        if batch_counts:
+            parts = ", ".join(
+                f"batch {b}: {c} rows" if b not in ("unbatched", "user_assignments") else f"{b}: {c} rows"
+                for b, c in sorted(batch_counts.items())
+            )
+            conflict_summaries.append(f"{child_name} ({parts})")
+
+    return conflict_summaries
+
+
 def rollback_upload_batch(
     db: Session,
     batch_id: str,
@@ -1632,8 +1860,16 @@ def rollback_upload_batch(
     previous_status = batch.status
 
     try:
-        target_ids = [
-            row[0]
+        pk_col = getattr(spec.model, spec.primary_key)
+        stamped_ids = [
+            str(row[0])
+            for row in db.execute(
+                select(pk_col).where(spec.model.upload_batch_id == batch_id)
+            ).all()
+            if row[0] is not None
+        ]
+        audit_ids = [
+            str(row[0])
             for row in db.execute(
                 select(UploadBatchRecord.target_record_id).where(
                     UploadBatchRecord.batch_id == batch_id,
@@ -1641,15 +1877,45 @@ def rollback_upload_batch(
                     UploadBatchRecord.target_record_id.is_not(None),
                 )
             ).all()
+            if row[0] is not None
         ]
+        target_ids = list(dict.fromkeys([*stamped_ids, *audit_ids]))
+
+        conflicts = _find_external_fk_conflicts(
+            db,
+            entity_type=spec.name,
+            batch_id=batch_id,
+            parent_ids=target_ids,
+        )
+        if conflicts:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Cannot roll back {spec.name} batch '{batch_id}' because dependent "
+                    f"records from other batches reference its rows: {'; '.join(conflicts)}. "
+                    f"Roll back dependent batches first."
+                ),
+            )
 
         deleted_rows = 0
-        pk_col = getattr(spec.model, spec.primary_key)
-        # Chunk deletes (500 IDs per query) for SQLite/MySQL parameter limits
-        for idx in range(0, len(target_ids), 500):
-            id_slice = target_ids[idx : idx + 500]
-            result = db.execute(delete(spec.model).where(pk_col.in_(id_slice)))
-            deleted_rows += int(result.rowcount or 0)
+        # 1. Delete all rows stamped with this batch_id in child-to-parent FK order
+        for domain_model in SAFE_DELETE_ORDER:
+            res = db.execute(
+                delete(domain_model).where(domain_model.upload_batch_id == batch_id)
+            )
+            deleted_rows += int(res.rowcount or 0)
+
+        # 2. Fallback for any legacy pre-migration rows in spec.model with upload_batch_id IS NULL
+        unstamped_ids = [tid for tid in target_ids if tid not in set(stamped_ids)]
+        for idx in range(0, len(unstamped_ids), 500):
+            id_slice = unstamped_ids[idx : idx + 500]
+            res = db.execute(
+                delete(spec.model).where(
+                    pk_col.in_(id_slice),
+                    spec.model.upload_batch_id.is_(None),
+                )
+            )
+            deleted_rows += int(res.rowcount or 0)
 
         batch.status = "rolled_back"
         batch.completed_at = _utcnow()
@@ -1667,6 +1933,9 @@ def rollback_upload_batch(
             deleted_rows=deleted_rows,
             message=f"Rolled back {deleted_rows} records inserted by batch '{batch_id}'.",
         )
+    except HTTPException:
+        db.rollback()
+        raise
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(

@@ -323,7 +323,7 @@ def _load_branch_metrics_dataframe(
         select(
             Branch.branch_id,
             Branch.branch_name,
-            Branch.area_sqft,
+            Branch.floor_area_sqft,
             func.coalesce(s_cte.c.net_revenue, 0).label("net_revenue"),
             func.coalesce(s_cte.c.discount_amount, 0).label("discount_amount"),
             func.coalesce(s_cte.c.transactions, 0).label("transactions"),
@@ -349,7 +349,7 @@ def _load_branch_metrics_dataframe(
         [
             {
                 "label": f"{r.branch_name}",
-                "area_sqft": float(r.area_sqft or 0),
+                "floor_area_sqft": float(r.floor_area_sqft or 0),
                 "net_revenue": float(r.net_revenue or 0),
                 "discount_amount": float(r.discount_amount or 0),
                 "transactions": float(r.transactions or 0),
@@ -377,7 +377,7 @@ def get_correlations(
             ("transactions", "Transactions"),
             ("wastage_value", "Wastage Value (₹)"),
             ("complaints", "Complaints"),
-            ("area_sqft", "Store Area (sq ft)"),
+            ("floor_area_sqft", "Floor Area (sq ft)"),
         ]
         labels_col = df["label"].tolist() if "label" in df.columns else []
     else:

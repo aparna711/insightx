@@ -1,15 +1,15 @@
 # InsightX Sample Data Generator & CSV Specifications
 
-This folder provides a deterministic Indian supermarket dataset generator (`generate_data.py`) and clean header-only upload templates (`templates/`).
+This folder provides a deterministic Indian supermarket dataset generator (`generate_data.py`). By default (`--mode sample`), it creates lightweight 5-row sample CSVs in `output/` containing all required columns and `/` separated option hints (e.g., `Mumbai/Pune/Delhi/Bengaluru`, `UPI/Card/Cash/Wallet`). Use `--mode bulk` to generate a ~10,000+ row benchmark dataset.
 
 ## Quick Start
 
 ```bash
-# Generate all 8 sample CSVs into sample_data_generator/output/
+# Generate 5-row sample CSVs into sample_data_generator/output/
 python sample_data_generator/generate_data.py
 
-# Optional: refresh header-only templates only
-python sample_data_generator/generate_data.py --templates-only
+# Optional: generate full ~10,000+ row benchmark dataset into a separate folder
+python sample_data_generator/generate_data.py --mode bulk --output-dir sample_data_generator/bulk_output
 ```
 
 ---
@@ -39,8 +39,8 @@ Because MySQL enforces foreign key constraints across tables, CSVs must be uploa
 - `city` *(string)*: `Mumbai`, `Pune`, `Delhi`, or `Bengaluru`
 - `region` *(string)*: `West`, `North`, or `South`
 - `store_format` *(string)*: `Hypermarket`, `Supermarket`, or `Express`
-- `area_sqft` *(int)*: Store floor area
-- `opened_date` *(date, YYYY-MM-DD)*: Store launch date
+- `floor_area_sqft` *(int)*: Store floor area
+- `opening_date` *(date, YYYY-MM-DD)*: Store launch date
 - `manager_name` *(string, optional)*: Store manager
 - `is_active` *(boolean)*: `true` / `false`
 

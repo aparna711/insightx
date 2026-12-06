@@ -5,7 +5,6 @@ import {
   FlaskConical,
   LayoutDashboard,
   Lock,
-  MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
@@ -54,7 +53,6 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         Icon: FlaskConical,
       },
       { label: "AI data analyst", to: "/ai-analyst", Icon: Sparkles },
-      { label: "Ask your data", to: "/ask-your-data", Icon: MessageSquareText },
     ],
   },
 ];

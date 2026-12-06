@@ -40,7 +40,6 @@ export const App: React.FC = () => {
               <Route path="/statistics" element={<StatisticsPage />} />
               <Route path="/hypothesis-testing" element={<HypothesisPage />} />
               <Route path="/ai-analyst" element={<AiAnalystPage />} />
-              <Route path="/ask-your-data" element={<AiAnalystPage />} />
               <Route path="*" element={<Navigate to="/overview" replace />} />
             </Route>
           </Routes>

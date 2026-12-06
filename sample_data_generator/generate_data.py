@@ -27,7 +27,6 @@ from typing import Any
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT_DIR = BASE_DIR / "output"
-DEFAULT_TEMPLATE_DIR = BASE_DIR / "templates"
 
 # Exact schema headers matching backend/app/models.py
 TABLE_HEADERS: dict[str, list[str]] = {
@@ -37,8 +36,8 @@ TABLE_HEADERS: dict[str, list[str]] = {
         "city",
         "region",
         "store_format",
-        "area_sqft",
-        "opened_date",
+        "floor_area_sqft",
+        "opening_date",
         "manager_name",
         "is_active",
     ],
@@ -174,8 +173,8 @@ class BranchSeed:
     city: str
     region: str
     store_format: str
-    area_sqft: int
-    opened_date: str
+    floor_area_sqft: int
+    opening_date: str
     manager_name: str
     demand_factor: float
     wastage_risk: float
@@ -341,23 +340,548 @@ def _write_csv(path: Path, headers: list[str], rows: list[dict[str, Any]]) -> No
         writer.writerows(rows)
 
 
-def generate_templates(template_dir: Path) -> None:
-    """Create clean header-only template CSVs for all 8 business tables."""
-    template_dir.mkdir(parents=True, exist_ok=True)
-    for table_name, headers in TABLE_HEADERS.items():
-        template_path = template_dir / f"{table_name}_template.csv"
-        _write_csv(template_path, headers, [])
+def generate_sample_files(output_dir: Path = DEFAULT_OUTPUT_DIR) -> dict[str, Any]:
+    """Generate lightweight sample CSVs (all required columns, max 5 rows, '/' multi-option values)."""
+    sample_datasets: dict[str, list[dict[str, Any]]] = {
+        "branches": [
+            {
+                "branch_id": "BR001",
+                "branch_name": "InsightX Andheri West",
+                "city": "Mumbai/Pune/Delhi/Bengaluru",
+                "region": "West/North/South/East",
+                "store_format": "Hypermarket/Supermarket/Express",
+                "floor_area_sqft": 18500,
+                "opening_date": "2021-04-12",
+                "manager_name": "Rohan Deshmukh",
+                "is_active": "true/false",
+            },
+            {
+                "branch_id": "BR002",
+                "branch_name": "InsightX Koregaon Park",
+                "city": "Pune/Mumbai/Delhi/Bengaluru",
+                "region": "West/North/South",
+                "store_format": "Supermarket/Hypermarket/Express",
+                "floor_area_sqft": 10400,
+                "opening_date": "2021-11-22",
+                "manager_name": "Sneha Patwardhan",
+                "is_active": "true/false",
+            },
+            {
+                "branch_id": "BR003",
+                "branch_name": "InsightX Connaught Place",
+                "city": "Delhi/Mumbai/Pune/Bengaluru",
+                "region": "North/West/South",
+                "store_format": "Hypermarket/Supermarket/Express",
+                "floor_area_sqft": 19200,
+                "opening_date": "2021-02-01",
+                "manager_name": "Arjun Malhotra",
+                "is_active": "true/false",
+            },
+            {
+                "branch_id": "BR004",
+                "branch_name": "InsightX Indiranagar 100ft",
+                "city": "Bengaluru/Mumbai/Pune/Delhi",
+                "region": "South/West/North",
+                "store_format": "Supermarket/Hypermarket/Express",
+                "floor_area_sqft": 17400,
+                "opening_date": "2021-07-09",
+                "manager_name": "Karthik Rao",
+                "is_active": "true/false",
+            },
+            {
+                "branch_id": "BR005",
+                "branch_name": "InsightX Hinjewadi Phase 2",
+                "city": "Pune/Mumbai/Bengaluru",
+                "region": "West/South/North",
+                "store_format": "Express/Supermarket/Hypermarket",
+                "floor_area_sqft": 5600,
+                "opening_date": "2023-03-10",
+                "manager_name": "Aditya Gokhale",
+                "is_active": "false/true",
+            },
+        ],
+        "products": [
+            {
+                "product_id": "PRD0001",
+                "sku": "SKU-0001",
+                "product_name": "Amul Taaza Toned Milk 1L",
+                "category": "Dairy & Eggs/Fresh Produce/Bakery",
+                "sub_category": "Fresh Milk",
+                "brand": "Amul",
+                "unit_of_measure": "litre/kg/pack/piece/bottle",
+                "cost_price": "46.00",
+                "selling_price": "56.00",
+                "gst_rate": "0.00",
+                "is_perishable": "true/false",
+                "shelf_life_days": 3,
+            },
+            {
+                "product_id": "PRD0002",
+                "sku": "SKU-0002",
+                "product_name": "Fresh Alphonso Tomatoes 1kg",
+                "category": "Fresh Produce/Dairy & Eggs/Bakery",
+                "sub_category": "Vegetables",
+                "brand": "FarmFresh",
+                "unit_of_measure": "kg/litre/pack/piece",
+                "cost_price": "28.00",
+                "selling_price": "42.00",
+                "gst_rate": "0.00",
+                "is_perishable": "true/false",
+                "shelf_life_days": 4,
+            },
+            {
+                "product_id": "PRD0003",
+                "sku": "SKU-0003",
+                "product_name": "Aashirvaad Shudh Chakki Atta 5kg",
+                "category": "Staples & Grains/Snacks & Packaged",
+                "sub_category": "Atta & Flour",
+                "brand": "Aashirvaad",
+                "unit_of_measure": "pack/kg/piece",
+                "cost_price": "210.00",
+                "selling_price": "265.00",
+                "gst_rate": "5.00",
+                "is_perishable": "false/true",
+                "shelf_life_days": 180,
+            },
+            {
+                "product_id": "PRD0004",
+                "sku": "SKU-0004",
+                "product_name": "Real Mixed Fruit Juice 1L",
+                "category": "Beverages/Snacks & Packaged",
+                "sub_category": "Juices",
+                "brand": "Real",
+                "unit_of_measure": "bottle/litre/pack",
+                "cost_price": "82.00",
+                "selling_price": "115.00",
+                "gst_rate": "12.00",
+                "is_perishable": "false/true",
+                "shelf_life_days": 240,
+            },
+            {
+                "product_id": "PRD0005",
+                "sku": "SKU-0005",
+                "product_name": "Surf Excel Easy Wash 1kg",
+                "category": "Household & Cleaning/Personal Care",
+                "sub_category": "Detergents",
+                "brand": "Surf Excel",
+                "unit_of_measure": "pack/piece/bottle",
+                "cost_price": "104.00",
+                "selling_price": "138.00",
+                "gst_rate": "18.00",
+                "is_perishable": "false/true",
+                "shelf_life_days": 730,
+            },
+        ],
+        "sales": [
+            {
+                "sale_id": "SAL000001",
+                "branch_id": "BR001",
+                "sale_timestamp": "2025-10-12 10:15:00",
+                "payment_method": "UPI/Card/Cash/Wallet",
+                "customer_segment": "Regular/Loyalty/Walk-in/Bulk",
+                "gross_amount": "560.00",
+                "discount_amount": "20.00",
+                "net_amount": "540.00",
+                "total_items": 2,
+            },
+            {
+                "sale_id": "SAL000002",
+                "branch_id": "BR002",
+                "sale_timestamp": "2025-10-12 12:40:00",
+                "payment_method": "Card/UPI/Cash/Wallet",
+                "customer_segment": "Loyalty/Regular/Walk-in/Bulk",
+                "gross_amount": "420.00",
+                "discount_amount": "0.00",
+                "net_amount": "420.00",
+                "total_items": 1,
+            },
+            {
+                "sale_id": "SAL000003",
+                "branch_id": "BR003",
+                "sale_timestamp": "2025-10-13 16:05:00",
+                "payment_method": "Cash/UPI/Card/Wallet",
+                "customer_segment": "Walk-in/Regular/Loyalty",
+                "gross_amount": "795.00",
+                "discount_amount": "45.00",
+                "net_amount": "750.00",
+                "total_items": 3,
+            },
+            {
+                "sale_id": "SAL000004",
+                "branch_id": "BR004",
+                "sale_timestamp": "2025-10-14 18:30:00",
+                "payment_method": "Wallet/UPI/Card/Cash",
+                "customer_segment": "Bulk/Loyalty/Regular",
+                "gross_amount": "1150.00",
+                "discount_amount": "50.00",
+                "net_amount": "1100.00",
+                "total_items": 2,
+            },
+            {
+                "sale_id": "SAL000005",
+                "branch_id": "BR005",
+                "sale_timestamp": "2025-10-15 19:45:00",
+                "payment_method": "UPI/Card/Cash",
+                "customer_segment": "Regular/Walk-in",
+                "gross_amount": "276.00",
+                "discount_amount": "16.00",
+                "net_amount": "260.00",
+                "total_items": 2,
+            },
+        ],
+        "sale_items": [
+            {
+                "sale_item_id": "SIT000001",
+                "sale_id": "SAL000001",
+                "branch_id": "BR001",
+                "product_id": "PRD0001",
+                "sale_date": "2025-10-12",
+                "quantity": "10.000",
+                "unit_price": "56.00",
+                "unit_cost": "46.00",
+                "discount_amount": "20.00",
+                "net_revenue": "540.00",
+                "cogs": "460.00",
+            },
+            {
+                "sale_item_id": "SIT000002",
+                "sale_id": "SAL000002",
+                "branch_id": "BR002",
+                "product_id": "PRD0002",
+                "sale_date": "2025-10-12",
+                "quantity": "10.000",
+                "unit_price": "42.00",
+                "unit_cost": "28.00",
+                "discount_amount": "0.00",
+                "net_revenue": "420.00",
+                "cogs": "280.00",
+            },
+            {
+                "sale_item_id": "SIT000003",
+                "sale_id": "SAL000003",
+                "branch_id": "BR003",
+                "product_id": "PRD0003",
+                "sale_date": "2025-10-13",
+                "quantity": "3.000",
+                "unit_price": "265.00",
+                "unit_cost": "210.00",
+                "discount_amount": "45.00",
+                "net_revenue": "750.00",
+                "cogs": "630.00",
+            },
+            {
+                "sale_item_id": "SIT000004",
+                "sale_id": "SAL000004",
+                "branch_id": "BR004",
+                "product_id": "PRD0004",
+                "sale_date": "2025-10-14",
+                "quantity": "10.000",
+                "unit_price": "115.00",
+                "unit_cost": "82.00",
+                "discount_amount": "50.00",
+                "net_revenue": "1100.00",
+                "cogs": "820.00",
+            },
+            {
+                "sale_item_id": "SIT000005",
+                "sale_id": "SAL000005",
+                "branch_id": "BR005",
+                "product_id": "PRD0005",
+                "sale_date": "2025-10-15",
+                "quantity": "2.000",
+                "unit_price": "138.00",
+                "unit_cost": "104.00",
+                "discount_amount": "16.00",
+                "net_revenue": "260.00",
+                "cogs": "208.00",
+            },
+        ],
+        "inventory": [
+            {
+                "inventory_id": "INV000001",
+                "branch_id": "BR001",
+                "product_id": "PRD0001",
+                "snapshot_date": "2025-10-31",
+                "opening_stock": "120.000",
+                "received_qty": "240.000",
+                "sold_qty": "280.000",
+                "wasted_qty": "15.000",
+                "closing_stock": "65.000",
+                "reorder_level": "80.000",
+                "stock_value": "2990.00",
+            },
+            {
+                "inventory_id": "INV000002",
+                "branch_id": "BR002",
+                "product_id": "PRD0002",
+                "snapshot_date": "2025-10-31",
+                "opening_stock": "90.000",
+                "received_qty": "180.000",
+                "sold_qty": "210.000",
+                "wasted_qty": "12.000",
+                "closing_stock": "48.000",
+                "reorder_level": "60.000",
+                "stock_value": "1344.00",
+            },
+            {
+                "inventory_id": "INV000003",
+                "branch_id": "BR003",
+                "product_id": "PRD0003",
+                "snapshot_date": "2025-10-31",
+                "opening_stock": "80.000",
+                "received_qty": "100.000",
+                "sold_qty": "95.000",
+                "wasted_qty": "1.000",
+                "closing_stock": "84.000",
+                "reorder_level": "40.000",
+                "stock_value": "17640.00",
+            },
+            {
+                "inventory_id": "INV000004",
+                "branch_id": "BR004",
+                "product_id": "PRD0004",
+                "snapshot_date": "2025-10-31",
+                "opening_stock": "110.000",
+                "received_qty": "120.000",
+                "sold_qty": "130.000",
+                "wasted_qty": "2.000",
+                "closing_stock": "98.000",
+                "reorder_level": "45.000",
+                "stock_value": "8036.00",
+            },
+            {
+                "inventory_id": "INV000005",
+                "branch_id": "BR005",
+                "product_id": "PRD0005",
+                "snapshot_date": "2025-10-31",
+                "opening_stock": "60.000",
+                "received_qty": "80.000",
+                "sold_qty": "65.000",
+                "wasted_qty": "0.000",
+                "closing_stock": "75.000",
+                "reorder_level": "35.000",
+                "stock_value": "7800.00",
+            },
+        ],
+        "wastage": [
+            {
+                "wastage_id": "WST000001",
+                "branch_id": "BR001",
+                "product_id": "PRD0001",
+                "wastage_date": "2025-10-13",
+                "quantity_wasted": "5.000",
+                "unit_cost": "46.00",
+                "wastage_value": "230.00",
+                "reason": "Expired/Spoilage/Damaged/Handling Loss/Quality Rejection",
+                "recorded_by": "Store Supervisor",
+            },
+            {
+                "wastage_id": "WST000002",
+                "branch_id": "BR002",
+                "product_id": "PRD0002",
+                "wastage_date": "2025-10-14",
+                "quantity_wasted": "8.000",
+                "unit_cost": "28.00",
+                "wastage_value": "224.00",
+                "reason": "Spoilage/Expired/Damaged/Handling Loss",
+                "recorded_by": "Cold Chain Lead",
+            },
+            {
+                "wastage_id": "WST000003",
+                "branch_id": "BR003",
+                "product_id": "PRD0003",
+                "wastage_date": "2025-10-15",
+                "quantity_wasted": "1.000",
+                "unit_cost": "210.00",
+                "wastage_value": "210.00",
+                "reason": "Damaged/Handling Loss/Expired",
+                "recorded_by": "Floor Manager",
+            },
+            {
+                "wastage_id": "WST000004",
+                "branch_id": "BR004",
+                "product_id": "PRD0004",
+                "wastage_date": "2025-10-16",
+                "quantity_wasted": "2.000",
+                "unit_cost": "82.00",
+                "wastage_value": "164.00",
+                "reason": "Handling Loss/Damaged/Spoilage",
+                "recorded_by": "Inventory Clerk",
+            },
+            {
+                "wastage_id": "WST000005",
+                "branch_id": "BR005",
+                "product_id": "PRD0005",
+                "wastage_date": "2025-10-17",
+                "quantity_wasted": "1.000",
+                "unit_cost": "104.00",
+                "wastage_value": "104.00",
+                "reason": "Quality Rejection/Damaged/Expired",
+                "recorded_by": "QA Lead",
+            },
+        ],
+        "complaints": [
+            {
+                "complaint_id": "CMP000001",
+                "branch_id": "BR001",
+                "product_id": "PRD0001",
+                "sale_id": "SAL000001",
+                "complaint_date": "2025-10-13",
+                "issue_category": "Expired Item/Damaged Packaging/Quality Issue",
+                "severity": "High/Low/Medium/Critical",
+                "status": "Resolved/Open/In Progress/Escalated",
+                "channel": "In-Store/App/Phone/Email",
+                "resolution_hours": "6.50",
+                "description": "Customer reported pack close to expiry date.",
+            },
+            {
+                "complaint_id": "CMP000002",
+                "branch_id": "BR002",
+                "product_id": "PRD0002",
+                "sale_id": "SAL000002",
+                "complaint_date": "2025-10-13",
+                "issue_category": "Quality Issue/Expired Item/Damaged Packaging",
+                "severity": "Medium/Low/High/Critical",
+                "status": "Open/In Progress/Resolved/Escalated",
+                "channel": "App/In-Store/Phone/Email",
+                "resolution_hours": "",
+                "description": "Fresh produce bruising reported after delivery.",
+            },
+            {
+                "complaint_id": "CMP000003",
+                "branch_id": "BR003",
+                "product_id": "PRD0003",
+                "sale_id": "SAL000003",
+                "complaint_date": "2025-10-14",
+                "issue_category": "Billing Discrepancy/Missing Item/Staff Behaviour",
+                "severity": "Low/Medium/High/Critical",
+                "status": "In Progress/Open/Resolved",
+                "channel": "Phone/App/In-Store/Email",
+                "resolution_hours": "",
+                "description": "Promotional discount not reflected at checkout.",
+            },
+            {
+                "complaint_id": "CMP000004",
+                "branch_id": "BR004",
+                "product_id": "PRD0004",
+                "sale_id": "SAL000004",
+                "complaint_date": "2025-10-15",
+                "issue_category": "Damaged Packaging/Quality Issue/Missing Item",
+                "severity": "Critical/High/Medium/Low",
+                "status": "Escalated/Open/In Progress/Resolved",
+                "channel": "Email/Phone/App/In-Store",
+                "resolution_hours": "",
+                "description": "Leaking carton seal observed upon unpacking.",
+            },
+            {
+                "complaint_id": "CMP000005",
+                "branch_id": "BR005",
+                "product_id": "PRD0005",
+                "sale_id": "SAL000005",
+                "complaint_date": "2025-10-16",
+                "issue_category": "Missing Item/Staff Behaviour/Billing Discrepancy",
+                "severity": "Low/Medium/High",
+                "status": "Resolved/Open/In Progress",
+                "channel": "In-Store/App/Phone",
+                "resolution_hours": "4.00",
+                "description": "Missing pack resolved at customer desk.",
+            },
+        ],
+        "replacements": [
+            {
+                "replacement_id": "REP000001",
+                "branch_id": "BR001",
+                "product_id": "PRD0001",
+                "sale_id": "SAL000001",
+                "complaint_id": "CMP000001",
+                "replacement_date": "2025-10-13",
+                "quantity_replaced": "1.000",
+                "unit_cost": "46.00",
+                "unit_price": "56.00",
+                "replacement_value": "46.00",
+                "reason": "Expired on Purchase/Defective/Wrong Item/Damaged in Transit",
+                "also_logged_as_wastage": "true/false",
+            },
+            {
+                "replacement_id": "REP000002",
+                "branch_id": "BR002",
+                "product_id": "PRD0002",
+                "sale_id": "SAL000002",
+                "complaint_id": "CMP000002",
+                "replacement_date": "2025-10-14",
+                "quantity_replaced": "1.000",
+                "unit_cost": "28.00",
+                "unit_price": "42.00",
+                "replacement_value": "28.00",
+                "reason": "Defective/Expired on Purchase/Wrong Item/Damaged in Transit",
+                "also_logged_as_wastage": "false/true",
+            },
+            {
+                "replacement_id": "REP000003",
+                "branch_id": "BR003",
+                "product_id": "PRD0003",
+                "sale_id": "SAL000003",
+                "complaint_id": "CMP000003",
+                "replacement_date": "2025-10-14",
+                "quantity_replaced": "1.000",
+                "unit_cost": "210.00",
+                "unit_price": "265.00",
+                "replacement_value": "210.00",
+                "reason": "Wrong Item/Defective/Damaged in Transit",
+                "also_logged_as_wastage": "false/true",
+            },
+            {
+                "replacement_id": "REP000004",
+                "branch_id": "BR004",
+                "product_id": "PRD0004",
+                "sale_id": "SAL000004",
+                "complaint_id": "CMP000004",
+                "replacement_date": "2025-10-15",
+                "quantity_replaced": "1.000",
+                "unit_cost": "82.00",
+                "unit_price": "115.00",
+                "replacement_value": "82.00",
+                "reason": "Damaged in Transit/Defective/Expired on Purchase",
+                "also_logged_as_wastage": "true/false",
+            },
+            {
+                "replacement_id": "REP000005",
+                "branch_id": "BR005",
+                "product_id": "PRD0005",
+                "sale_id": "SAL000005",
+                "complaint_id": "CMP000005",
+                "replacement_date": "2025-10-16",
+                "quantity_replaced": "1.000",
+                "unit_cost": "104.00",
+                "unit_price": "138.00",
+                "replacement_value": "104.00",
+                "reason": "Defective/Wrong Item/Expired on Purchase",
+                "also_logged_as_wastage": "false/true",
+            },
+        ],
+    }
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    summary: dict[str, Any] = {}
+    for table_name, rows in sample_datasets.items():
+        csv_path = output_dir / f"{table_name}.csv"
+        _write_csv(csv_path, TABLE_HEADERS[table_name], rows)
+        summary[table_name] = {
+            "path": str(csv_path),
+            "total_rows": len(rows),
+            "clean_rows": len(rows),
+            "dq_issues": 0,
+        }
+    return summary
 
 
 def generate_dataset(
     output_dir: Path,
-    template_dir: Path,
     seed: int = 42,
     num_sales: int = 4200,
 ) -> dict[str, Any]:
-    """Generate all 8 Indian supermarket CSVs with controlled data-quality issues."""
+    """Generate full benchmark Indian supermarket CSVs (~10,000+ rows) with DQ scenarios."""
     rng = random.Random(seed)
-    generate_templates(template_dir)
 
     dq_report: dict[str, dict[str, int]] = {}
 
@@ -373,8 +897,8 @@ def generate_dataset(
                 "city": b.city,
                 "region": b.region,
                 "store_format": b.store_format,
-                "area_sqft": b.area_sqft,
-                "opened_date": b.opened_date,
+                "floor_area_sqft": b.floor_area_sqft,
+                "opening_date": b.opening_date,
                 "manager_name": b.manager_name,
                 "is_active": "true",
             }
@@ -861,51 +1385,43 @@ def generate_dataset(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate InsightX Indian supermarket sample CSVs and header templates."
+        description="Generate InsightX Indian supermarket sample CSVs (max 5 rows) or full benchmark CSVs."
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
         default=DEFAULT_OUTPUT_DIR,
-        help="Directory for generated sample CSV files.",
+        help="Directory for generated CSV files.",
     )
     parser.add_argument(
-        "--template-dir",
-        type=Path,
-        default=DEFAULT_TEMPLATE_DIR,
-        help="Directory for clean header-only template CSV files.",
+        "--mode",
+        choices=("sample", "bulk"),
+        default="sample",
+        help="sample: max-5-row CSVs with '/' separated multi-option values; bulk: ~4,200 sales / ~9,500+ items benchmark CSVs.",
     )
     parser.add_argument(
         "--seed",
         type=int,
         default=42,
-        help="Random seed for reproducible dataset generation.",
+        help="Random seed for reproducible bulk dataset generation.",
     )
     parser.add_argument(
         "--num-sales",
         type=int,
         default=4200,
-        help="Number of clean sales transactions to generate (produces ~10,000 sale_items).",
-    )
-    parser.add_argument(
-        "--templates-only",
-        action="store_true",
-        help="Only regenerate clean header-only template CSVs.",
+        help="Number of clean sales transactions to generate in bulk mode.",
     )
     args = parser.parse_args()
 
-    if args.templates_only:
-        generate_templates(args.template_dir)
-        print(f"Templates written to: {args.template_dir}")
-        return
-
-    summary = generate_dataset(
-        output_dir=args.output_dir,
-        template_dir=args.template_dir,
-        seed=args.seed,
-        num_sales=args.num_sales,
-    )
-    print("InsightX Sample Data Generation Summary")
+    if args.mode == "sample":
+        summary = generate_sample_files(output_dir=args.output_dir)
+    else:
+        summary = generate_dataset(
+            output_dir=args.output_dir,
+            seed=args.seed,
+            num_sales=args.num_sales,
+        )
+    print(f"InsightX Data Generation Summary (mode={args.mode})")
     print("=" * 60)
     for table_name, info in summary.items():
         print(

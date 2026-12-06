@@ -43,10 +43,16 @@ class Branch(Base):
     city: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     region: Mapped[str] = mapped_column(String(64), nullable=False)
     store_format: Mapped[str] = mapped_column(String(40), nullable=False)
-    area_sqft: Mapped[int] = mapped_column(Integer, nullable=False)
-    opened_date: Mapped[date] = mapped_column(Date, nullable=False)
+    floor_area_sqft: Mapped[int] = mapped_column(Integer, nullable=False)
+    opening_date: Mapped[date] = mapped_column(Date, nullable=False)
     manager_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -82,6 +88,12 @@ class Product(Base):
     )
     is_perishable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     shelf_life_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -117,6 +129,12 @@ class Sale(Base):
     )
     net_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     total_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -156,6 +174,12 @@ class SaleItem(Base):
     )
     net_revenue: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     cogs: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -200,6 +224,12 @@ class Inventory(Base):
     closing_stock: Mapped[Decimal] = mapped_column(Numeric(12, 3), nullable=False)
     reorder_level: Mapped[Decimal] = mapped_column(Numeric(12, 3), nullable=False)
     stock_value: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -230,6 +260,12 @@ class Wastage(Base):
     wastage_value: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     reason: Mapped[str] = mapped_column(String(64), nullable=False)
     recorded_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -266,6 +302,12 @@ class Complaint(Base):
         Numeric(8, 2), nullable=True
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
@@ -306,6 +348,12 @@ class Replacement(Base):
     reason: Mapped[str] = mapped_column(String(64), nullable=False)
     also_logged_as_wastage: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
+    )
+    upload_batch_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("upload_batches.batch_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()

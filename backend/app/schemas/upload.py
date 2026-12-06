@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 
 class SampleDatasetInfo(BaseModel):
-    """Metadata describing a single sample CSV and its header-only template."""
+    """Metadata describing a single sample CSV (all required columns, max 5 rows)."""
 
     dataset_name: str
     upload_order: int
@@ -21,10 +21,7 @@ class SampleDatasetInfo(BaseModel):
     sample_exists: bool
     sample_row_count: int
     sample_size_bytes: int
-    template_filename: str
-    template_exists: bool
     sample_download_url: str
-    template_download_url: str
 
 
 class SampleListResponse(BaseModel):

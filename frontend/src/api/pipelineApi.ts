@@ -13,17 +13,12 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL?.trim() || "";
 
-export function getSampleDownloadUrl(
-  datasetName: string,
-  kind: "sample" | "template"
-): string {
-  return `${API_BASE}/api/samples/download/${encodeURIComponent(datasetName)}?kind=${kind}`;
+export function getSampleDownloadUrl(datasetName: string): string {
+  return `${API_BASE}/api/samples/download/${encodeURIComponent(datasetName)}`;
 }
 
-export function getSamplesZipDownloadUrl(
-  include: "all" | "samples" | "templates" = "all"
-): string {
-  return `${API_BASE}/api/samples/download-zip?include=${include}`;
+export function getSamplesZipDownloadUrl(): string {
+  return `${API_BASE}/api/samples/download-zip`;
 }
 
 export async function fetchSamplesList(): Promise<SampleListResponse> {

@@ -9,10 +9,7 @@ export interface SampleDatasetInfo {
   sample_exists: boolean;
   sample_row_count: number;
   sample_size_bytes: number;
-  template_filename: string;
-  template_exists: boolean;
   sample_download_url: string;
-  template_download_url: string;
 }
 
 export interface SampleListResponse {

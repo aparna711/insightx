@@ -37,26 +37,17 @@ insightx/
 │       ├── pages/                      # Dashboard, Upload Center, Branch Deep-Dive, Statistics, AI Analyst
 │       └── App.tsx
 └── sample_data_generator/
-    ├── README.md                       # Column specs, FK relationships, upload order, DQ injection summary
-    ├── generate_data.py                # Deterministic realistic Indian supermarket dataset generator
-    ├── output/                         # Generated CSVs (created by generate_data.py)
-    │   ├── branches.csv
-    │   ├── products.csv
-    │   ├── sales.csv
-    │   ├── sale_items.csv
-    │   ├── inventory.csv
-    │   ├── wastage.csv
-    │   ├── complaints.csv
-    │   └── replacements.csv
-    └── templates/                      # Clean header-only CSV templates for manual/UI uploads
-        ├── branches_template.csv
-        ├── products_template.csv
-        ├── sales_template.csv
-        ├── sale_items_template.csv
-        ├── inventory_template.csv
-        ├── wastage_template.csv
-        ├── complaints_template.csv
-        └── replacements_template.csv
+    ├── README.md                       # Column specs, FK relationships, upload order
+    ├── generate_data.py                # 5-row '/' sample generator (--mode sample) & bulk generator (--mode bulk)
+    └── output/                         # Generated 5-row sample CSVs (created by generate_data.py)
+        ├── branches.csv
+        ├── products.csv
+        ├── sales.csv
+        ├── sale_items.csv
+        ├── inventory.csv
+        ├── wastage.csv
+        ├── complaints.csv
+        └── replacements.csv
 ```
 
 ---
@@ -99,10 +90,11 @@ Master table of physical supermarket stores.
 | `city` | `VARCHAR(64)` | `NOT NULL, INDEX` | `Mumbai`, `Pune`, `Delhi`, or `Bengaluru` |
 | `region` | `VARCHAR(64)` | `NOT NULL` | `West`, `North`, or `South` |
 | `store_format` | `VARCHAR(40)` | `NOT NULL` | `Hypermarket`, `Supermarket`, or `Express` |
-| `area_sqft` | `INT` | `NOT NULL` | Retail floor area in square feet |
-| `opened_date` | `DATE` | `NOT NULL` | Store launch date |
+| `floor_area_sqft` | `INT` | `NOT NULL` | Retail floor area in square feet |
+| `opening_date` | `DATE` | `NOT NULL` | Store launch date |
 | `manager_name` | `VARCHAR(100)` | `NULL` | Store manager full name |
 | `is_active` | `BOOLEAN` | `NOT NULL, DEFAULT TRUE` | Operational status |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 #### 2. `products`
@@ -122,6 +114,7 @@ Master SKU catalog with baseline pricing, cost, and perishability attributes.
 | `gst_rate` | `DECIMAL(5,2)` | `NOT NULL, DEFAULT 5.00` | Applicable GST percentage |
 | `is_perishable` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | Perishability flag |
 | `shelf_life_days` | `INT` | `NULL` | Expected shelf life in days |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 #### 3. `sales`
@@ -138,6 +131,7 @@ Transaction-level POS basket headers.
 | `discount_amount` | `DECIMAL(12,2)` | `NOT NULL, DEFAULT 0.00` | Total discount applied (`₹`) |
 | `net_amount` | `DECIMAL(14,2)` | `NOT NULL` | `gross_amount - discount_amount` (`₹`) |
 | `total_items` | `INT` | `NOT NULL, DEFAULT 0` | Line item count in basket |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 Indexes: `ix_sales_branch_timestamp (branch_id, sale_timestamp)`.
@@ -158,6 +152,7 @@ Line-item granularity for SKU-level revenue and COGS computation.
 | `discount_amount` | `DECIMAL(12,2)` | `NOT NULL, DEFAULT 0.00` | Line-level discount (`₹`) |
 | `net_revenue` | `DECIMAL(14,2)` | `NOT NULL` | `quantity * unit_price - discount_amount` (`₹`) |
 | `cogs` | `DECIMAL(14,2)` | `NOT NULL` | `quantity * unit_cost` (`₹`) |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 Indexes: `ix_sale_items_branch_date (branch_id, sale_date)`, `ix_sale_items_product_date (product_id, sale_date)`.
@@ -178,6 +173,7 @@ Periodic (monthly/weekly) branch-product stock ledger snapshots.
 | `closing_stock` | `DECIMAL(12,3)` | `NOT NULL` | Closing units |
 | `reorder_level` | `DECIMAL(12,3)` | `NOT NULL` | Safety stock threshold |
 | `stock_value` | `DECIMAL(14,2)` | `NOT NULL` | Closing stock value at cost (`₹`) |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 Indexes: `ix_inventory_branch_prod_date (branch_id, product_id, snapshot_date)`.
@@ -196,6 +192,7 @@ Shrinkage, expiry, spoilage, and handling loss events valued at cost.
 | `wastage_value` | `DECIMAL(14,2)` | `NOT NULL` | `quantity_wasted * unit_cost` (`₹`) |
 | `reason` | `VARCHAR(64)` | `NOT NULL` | `Expired`, `Damaged`, `Spoilage`, `Handling Loss`, `Quality Rejection` |
 | `recorded_by` | `VARCHAR(100)` | `NULL` | Staff name or supervisor ID |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 Indexes: `ix_wastage_branch_date (branch_id, wastage_date)`.
@@ -216,6 +213,7 @@ Customer service tickets linked to branches, and optionally to products and sale
 | `channel` | `VARCHAR(32)` | `NOT NULL` | `In-Store`, `App`, `Phone`, `Email` |
 | `resolution_hours` | `DECIMAL(8,2)` | `NULL` | Time to resolution in hours |
 | `description` | `TEXT` | `NULL` | Customer issue summary |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 Indexes: `ix_complaints_branch_date (branch_id, complaint_date)`.
@@ -237,6 +235,7 @@ Customer product replacements issued due to defects, expiry at purchase, or wron
 | `replacement_value` | `DECIMAL(14,2)` | `NOT NULL` | `quantity_replaced * unit_cost` (`₹`) |
 | `reason` | `VARCHAR(64)` | `NOT NULL` | `Defective`, `Expired on Purchase`, `Wrong Item`, `Damaged in Transit` |
 | `also_logged_as_wastage` | `BOOLEAN` | `NOT NULL, DEFAULT FALSE` | `TRUE` if the returned item was already written off in `wastage` (prevents double-counting in Operational Loss) |
+| `upload_batch_id` | `VARCHAR(36)` | `NULL, FK -> upload_batches(batch_id) ON DELETE SET NULL, INDEX` | Originating CSV upload batch |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | Row creation timestamp |
 
 Indexes: `ix_replacements_branch_date (branch_id, replacement_date)`.
@@ -351,7 +350,9 @@ Base prefix: `/api`. All timestamps use ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`), dates
 | `GET` | `/api/uploads/batches` | Query: `entity_type`, `status`, `limit`, `offset` | Paginated list of `upload_batches` |
 | `GET` | `/api/uploads/batches/{batch_id}` | Path: `batch_id` | Full batch metadata + error breakdown |
 | `GET` | `/api/uploads/batches/{batch_id}/records` | Query: `record_status` (`cleaned`/`rejected`/`duplicate`), `limit`, `offset` | Row-level `original_payload`, `cleaned_payload`, `rejection_reasons`, `transformations_applied` |
-| `GET` | `/api/uploads/templates/{entity_type}` | Path: `entity_type` | `text/csv` clean header-only template download |
+| `GET` | `/api/samples/list` | None | List 5-row sample CSVs and required-column specs |
+| `GET` | `/api/samples/download/{entity_type}` | Path: `entity_type` | `text/csv` 5-row sample CSV download |
+| `GET` | `/api/samples/download-zip` | None | ZIP archive of all 8 sample CSVs |
 
 ### 4.3 Business Intelligence Analytics
 

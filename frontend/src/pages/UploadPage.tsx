@@ -179,27 +179,29 @@ export const UploadPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Sample Dataset & Template Bar */}
+      {/* Sample Dataset Bar */}
       <section className="insightx-card rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-brand" />
               <h2 className="text-sm font-bold text-ink-primary">
-                Sample datasets & CSV templates
+                Sample datasets (max 5 rows)
               </h2>
               <span className="rounded-full bg-elevated px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
                 Upload order 1 → 8
               </span>
             </div>
             <p className="mt-0.5 text-xs text-ink-secondary">
-              Download generated Indian supermarket CSVs or clean header-only templates with exact schema columns.
+              Download 5-row sample CSVs with all required fields and{" "}
+              <code className="text-brand">/</code> separated option hints, or upload
+              your own CSVs (10,000+ rows supported).
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <a
-              href={getSamplesZipDownloadUrl("all")}
+              href={getSamplesZipDownloadUrl()}
               download
               className="inline-flex items-center gap-1.5 rounded-lg border border-borderc bg-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary hover:bg-card"
             >
@@ -257,11 +259,15 @@ export const UploadPage: React.FC = () => {
                         <span className="text-[11px] font-medium text-ink-secondary tabular-nums">
                           {ds.sample_exists
                             ? `${formatNumber(ds.sample_row_count)} rows`
-                            : "Template only"}
+                            : "Missing"}
                         </span>
                       </div>
-                      <p className="mt-1 line-clamp-2 text-[11px] text-ink-secondary">
-                        {ds.expected_columns.join(", ")}
+                      <p
+                        className="mt-1 line-clamp-2 text-[11px] text-ink-secondary"
+                        title={`Required: ${ds.required_columns.join(", ")}`}
+                      >
+                        <span className="font-semibold text-ink-primary">Required:</span>{" "}
+                        {ds.required_columns.join(", ")}
                       </p>
                       <div
                         className="mt-2.5 flex items-center gap-2"
@@ -269,22 +275,12 @@ export const UploadPage: React.FC = () => {
                       >
                         {ds.sample_exists && (
                           <a
-                            href={getSampleDownloadUrl(ds.dataset_name, "sample")}
+                            href={getSampleDownloadUrl(ds.dataset_name)}
                             download
-                            className="inline-flex items-center gap-1 rounded-md bg-card px-2 py-1 text-[11px] font-semibold text-brand ring-1 ring-inset ring-borderc hover:bg-elevated"
+                            className="inline-flex items-center gap-1 rounded-md bg-card px-2.5 py-1 text-[11px] font-semibold text-brand ring-1 ring-inset ring-borderc hover:bg-elevated"
                           >
                             <Download className="h-3 w-3" />
-                            Sample
-                          </a>
-                        )}
-                        {ds.template_exists && (
-                          <a
-                            href={getSampleDownloadUrl(ds.dataset_name, "template")}
-                            download
-                            className="inline-flex items-center gap-1 rounded-md bg-card px-2 py-1 text-[11px] font-medium text-ink-secondary ring-1 ring-inset ring-borderc hover:text-ink-primary"
-                          >
-                            <Download className="h-3 w-3" />
-                            Template
+                            Download sample CSV
                           </a>
                         )}
                       </div>
