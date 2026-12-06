@@ -211,22 +211,50 @@ export interface VariableDescriptiveStats {
   histogram: HistogramBin[];
 }
 
+export interface FrequencyValueItem {
+  value: string;
+  count: number;
+  share_pct: number;
+}
+
+export interface CategoryFrequencyGroup {
+  field: string;
+  label: string;
+  total_count: number;
+  items: FrequencyValueItem[];
+}
+
 export interface DescriptiveStatsResponse {
   dataset: string;
   filters: AnalyticsFilters;
   row_count: number;
   variables: VariableDescriptiveStats[];
+  frequency_distributions?: CategoryFrequencyGroup[];
 }
 
 export interface CorrelationCell {
   var_x: string;
   var_y: string;
+  value?: number;
+  p_value?: number | null;
   pearson_r: number;
   pearson_p_value: number;
   spearman_rho: number;
   spearman_p_value: number;
   covariance: number;
   sample_size: number;
+}
+
+export interface NotableCorrelationPair {
+  var_x: string;
+  var_y: string;
+  label_x: string;
+  label_y: string;
+  value: number;
+  p_value?: number | null;
+  sample_size: number;
+  direction: "positive" | "negative" | "neutral";
+  strength: "strong" | "moderate" | "weak";
 }
 
 export interface ScatterPoint {
@@ -237,9 +265,11 @@ export interface ScatterPoint {
 
 export interface CorrelationsResponse {
   dataset: string;
+  method?: "pearson" | "spearman" | "covariance";
   filters: AnalyticsFilters;
   variables: Array<{ key: string; label: string }>;
   matrix: CorrelationCell[];
+  notable_pairs?: NotableCorrelationPair[];
   scatter_x: string;
   scatter_y: string;
   scatter_points: ScatterPoint[];

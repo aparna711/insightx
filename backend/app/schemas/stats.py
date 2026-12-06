@@ -44,6 +44,23 @@ class VariableDescriptiveStats(BaseModel):
     histogram: list[HistogramBin]
 
 
+class FrequencyValueItem(BaseModel):
+    """Single categorical or discrete value frequency entry."""
+
+    value: str
+    count: int
+    share_pct: float
+
+
+class CategoryFrequencyGroup(BaseModel):
+    """Top value frequency distribution for a categorical/discrete column."""
+
+    field: str
+    label: str
+    total_count: int
+    items: list[FrequencyValueItem]
+
+
 class DescriptiveStatsResponse(BaseModel):
     """Response for GET /api/statistics/descriptive."""
 
@@ -51,6 +68,7 @@ class DescriptiveStatsResponse(BaseModel):
     filters: AnalyticsFilters
     row_count: int
     variables: list[VariableDescriptiveStats]
+    frequency_distributions: list[CategoryFrequencyGroup] = Field(default_factory=list)
 
 
 class CorrelationCell(BaseModel):
@@ -58,12 +76,28 @@ class CorrelationCell(BaseModel):
 
     var_x: str
     var_y: str
+    value: float = 0.0
+    p_value: float | None = None
     pearson_r: float
     pearson_p_value: float
     spearman_rho: float
     spearman_p_value: float
     covariance: float
     sample_size: int
+
+
+class NotableCorrelationPair(BaseModel):
+    """Strongest pairwise relationship ranked by |value| for quick insights."""
+
+    var_x: str
+    var_y: str
+    label_x: str
+    label_y: str
+    value: float
+    p_value: float | None = None
+    sample_size: int
+    direction: Literal["positive", "negative", "neutral"]
+    strength: Literal["strong", "moderate", "weak"]
 
 
 class ScatterPoint(BaseModel):
@@ -83,9 +117,11 @@ class CorrelationsResponse(BaseModel):
     """Response for GET /api/statistics/correlations."""
 
     dataset: str
+    method: Literal["pearson", "spearman", "covariance"] = "pearson"
     filters: AnalyticsFilters
     variables: list[CorrelationVariableMeta]
     matrix: list[CorrelationCell]
+    notable_pairs: list[NotableCorrelationPair] = Field(default_factory=list)
     scatter_x: str
     scatter_y: str
     scatter_points: list[ScatterPoint]

@@ -24,15 +24,18 @@ from app.models import (
 )
 from app.schemas.analytics import AnalyticsFilters
 from app.schemas.stats import (
+    CategoryFrequencyGroup,
     CorrelationCell,
     CorrelationsResponse,
     CorrelationVariableMeta,
     DescriptiveStatsResponse,
+    FrequencyValueItem,
     HistogramBin,
     HypothesisGroupSummary,
     HypothesisPresetItem,
     HypothesisTestRequest,
     HypothesisTestResponse,
+    NotableCorrelationPair,
     ScatterPoint,
     VariableDescriptiveStats,
 )
@@ -260,12 +263,138 @@ def _compute_variable_stats(
     )
 
 
+def _load_frequency_distributions(
+    db: Session,
+    dataset: str,
+    filters: AnalyticsFilters,
+    top_n: int = 8,
+) -> list[CategoryFrequencyGroup]:
+    """Compute frequency counts and percentage shares for categorical/discrete fields."""
+    specs_by_dataset: dict[str, list[tuple[str, str, Any, Any]]] = {
+        "sales": [
+            ("payment_method", "Payment Method", Sale.payment_method, None),
+            ("customer_segment", "Customer Segment", Sale.customer_segment, None),
+        ],
+        "sale_items": [
+            ("category", "Product Category", Product.category, "product"),
+            ("branch_name", "Store Branch", Branch.branch_name, "branch"),
+        ],
+        "products": [
+            ("category", "Product Category", Product.category, None),
+            ("unit_of_measure", "Unit of Measure", Product.unit_of_measure, None),
+            ("is_perishable", "Perishable SKU", Product.is_perishable, None),
+        ],
+        "wastage": [
+            ("reason", "Wastage Reason", Wastage.reason, None),
+            ("category", "Product Category", Product.category, "product"),
+        ],
+        "complaints": [
+            ("issue_category", "Issue Category", Complaint.issue_category, None),
+            ("severity", "Severity", Complaint.severity, None),
+            ("status", "Status", Complaint.status, None),
+            ("channel", "Channel", Complaint.channel, None),
+        ],
+        "replacements": [
+            ("reason", "Replacement Reason", Replacement.reason, None),
+            ("also_logged_as_wastage", "Also Logged as Wastage", Replacement.also_logged_as_wastage, None),
+        ],
+        "inventory": [
+            ("category", "Product Category", Product.category, "product"),
+            ("branch_name", "Store Branch", Branch.branch_name, "branch"),
+        ],
+    }
+
+    field_specs = specs_by_dataset.get(dataset, [])
+    if not field_specs:
+        return []
+
+    groups: list[CategoryFrequencyGroup] = []
+    for field_key, label, col_expr, join_kind in field_specs:
+        if dataset == "sales":
+            conds = _sale_timestamp_conditions(filters)
+            if filters.category or filters.product_id:
+                conds.append(Sale.sale_id.in_(_sale_ids_matching_product_filters(filters)))
+            base_model: Any = Sale
+        elif dataset == "sale_items":
+            conds = _date_and_branch_conditions(SaleItem.sale_date, SaleItem.branch_id, filters)
+            conds.extend(_product_filter_conditions(SaleItem.product_id, filters))
+            base_model = SaleItem
+        elif dataset == "products":
+            conds = _product_filter_conditions(Product.product_id, filters)
+            base_model = Product
+        elif dataset == "wastage":
+            conds = _date_and_branch_conditions(Wastage.wastage_date, Wastage.branch_id, filters)
+            conds.extend(_product_filter_conditions(Wastage.product_id, filters))
+            base_model = Wastage
+        elif dataset == "complaints":
+            conds = _date_and_branch_conditions(Complaint.complaint_date, Complaint.branch_id, filters)
+            conds.extend(_product_filter_conditions(Complaint.product_id, filters))
+            base_model = Complaint
+        elif dataset == "replacements":
+            conds = _date_and_branch_conditions(Replacement.replacement_date, Replacement.branch_id, filters)
+            conds.extend(_product_filter_conditions(Replacement.product_id, filters))
+            base_model = Replacement
+        else:  # inventory
+            conds = _date_and_branch_conditions(Inventory.snapshot_date, Inventory.branch_id, filters)
+            conds.extend(_product_filter_conditions(Inventory.product_id, filters))
+            base_model = Inventory
+
+        stmt = select(col_expr.label("val"), func.count().label("cnt")).select_from(base_model)
+        need_product_join = (
+            (join_kind == "product" or bool(filters.category))
+            and base_model is not Product
+        )
+        need_branch_join = join_kind == "branch" and base_model is not Branch
+        if need_product_join:
+            stmt = stmt.join(Product, base_model.product_id == Product.product_id)
+        if need_branch_join:
+            stmt = stmt.join(Branch, base_model.branch_id == Branch.branch_id)
+        if conds:
+            stmt = stmt.where(*conds)
+        stmt = stmt.group_by(col_expr).order_by(func.count().desc())
+        rows = db.execute(stmt).all()
+        if not rows:
+            continue
+
+        total_count = sum(int(r.cnt or 0) for r in rows)
+        if total_count <= 0:
+            continue
+
+        items: list[FrequencyValueItem] = []
+        for r in rows[:top_n]:
+            raw_val = r.val
+            if isinstance(raw_val, bool):
+                val_str = "Yes" if raw_val else "No"
+            elif raw_val is None or str(raw_val).strip() == "":
+                val_str = "Unspecified"
+            else:
+                val_str = str(raw_val)
+            cnt = int(r.cnt or 0)
+            items.append(
+                FrequencyValueItem(
+                    value=val_str,
+                    count=cnt,
+                    share_pct=round((cnt / total_count) * 100.0, 2),
+                )
+            )
+        groups.append(
+            CategoryFrequencyGroup(
+                field=field_key,
+                label=label,
+                total_count=total_count,
+                items=items,
+            )
+        )
+
+    return groups
+
+
 def get_descriptive_statistics(
     db: Session,
     dataset: str,
     filters: AnalyticsFilters,
 ) -> DescriptiveStatsResponse:
-    """Compute descriptive statistics across all numeric columns of the chosen dataset."""
+    """Compute descriptive statistics and categorical frequencies for the chosen dataset."""
     df = _load_numeric_dataframe(db, dataset, filters)
     variables: list[VariableDescriptiveStats] = []
     for col_name, label in DATASET_NUMERIC_COLUMNS[dataset]:
@@ -274,11 +403,14 @@ def get_descriptive_statistics(
             if stat is not None:
                 variables.append(stat)
 
+    frequencies = _load_frequency_distributions(db, dataset, filters)
+
     return DescriptiveStatsResponse(
         dataset=dataset,
         filters=filters,
         row_count=int(len(df)),
         variables=variables,
+        frequency_distributions=frequencies,
     )
 
 
@@ -367,8 +499,9 @@ def get_correlations(
     filters: AnalyticsFilters,
     x_var: str | None = None,
     y_var: str | None = None,
+    method: Literal["pearson", "spearman", "covariance"] = "pearson",
 ) -> CorrelationsResponse:
-    """Compute Pearson r, Spearman rho, p-values, covariance, and scatter pairs."""
+    """Compute Pearson r, Spearman rho, p-values, covariance, notable pairs, and scatter pairs."""
     if dataset == "branch_metrics":
         df = _load_branch_metrics_dataframe(db, filters)
         var_specs = [
@@ -394,63 +527,103 @@ def get_correlations(
     if len(available_specs) < 2:
         return CorrelationsResponse(
             dataset=dataset,
+            method=method,
             filters=filters,
             variables=[CorrelationVariableMeta(key=k, label=lbl) for k, lbl in available_specs],
             matrix=[],
+            notable_pairs=[],
             scatter_x=available_specs[0][0] if available_specs else "",
             scatter_y=available_specs[0][0] if available_specs else "",
             scatter_points=[],
         )
 
+    label_by_key = dict(available_specs)
     matrix: list[CorrelationCell] = []
-    for kx, _ in available_specs:
-        for ky, _ in available_specs:
+    notable_candidates: list[NotableCorrelationPair] = []
+
+    for i, (kx, _) in enumerate(available_specs):
+        for j, (ky, _) in enumerate(available_specs):
             pair = df[[kx, ky]].dropna()
             n_pair = int(len(pair))
             if n_pair < 3:
-                matrix.append(
-                    CorrelationCell(
-                        var_x=kx,
-                        var_y=ky,
-                        pearson_r=1.0 if kx == ky else 0.0,
-                        pearson_p_value=0.0 if kx == ky else 1.0,
-                        spearman_rho=1.0 if kx == ky else 0.0,
-                        spearman_p_value=0.0 if kx == ky else 1.0,
-                        covariance=0.0,
-                        sample_size=n_pair,
-                    )
+                pr, pp, sr, sp, cov_rounded = (
+                    (1.0 if kx == ky else 0.0),
+                    (0.0 if kx == ky else 1.0),
+                    (1.0 if kx == ky else 0.0),
+                    (0.0 if kx == ky else 1.0),
+                    0.0,
                 )
-                continue
-
-            ax = pair[kx].to_numpy(dtype=float)
-            ay = pair[ky].to_numpy(dtype=float)
-            cov_val = float(np.cov(ax, ay, ddof=1)[0, 1])
-
-            if np.std(ax) == 0 or np.std(ay) == 0:
-                pr, pp = (1.0 if kx == ky else 0.0), (0.0 if kx == ky else 1.0)
-                sr, sp = (1.0 if kx == ky else 0.0), (0.0 if kx == ky else 1.0)
             else:
-                pr_res = scipy_stats.pearsonr(ax, ay)
-                sr_res = scipy_stats.spearmanr(ax, ay)
-                pr, pp = _safe_float(pr_res.statistic, 4), _safe_float(pr_res.pvalue, 6)
-                sr, sp = _safe_float(sr_res.statistic, 4), _safe_float(sr_res.pvalue, 6)
+                ax = pair[kx].to_numpy(dtype=float)
+                ay = pair[ky].to_numpy(dtype=float)
+                cov_rounded = _safe_float(float(np.cov(ax, ay, ddof=1)[0, 1]), 2)
+
+                if np.std(ax) == 0 or np.std(ay) == 0:
+                    pr, pp = (1.0 if kx == ky else 0.0), (0.0 if kx == ky else 1.0)
+                    sr, sp = (1.0 if kx == ky else 0.0), (0.0 if kx == ky else 1.0)
+                else:
+                    pr_res = scipy_stats.pearsonr(ax, ay)
+                    sr_res = scipy_stats.spearmanr(ax, ay)
+                    pr, pp = _safe_float(pr_res.statistic, 4), _safe_float(pr_res.pvalue, 6)
+                    sr, sp = _safe_float(sr_res.statistic, 4), _safe_float(sr_res.pvalue, 6)
+
+            if method == "spearman":
+                active_val, active_p = sr, sp
+            elif method == "covariance":
+                active_val, active_p = cov_rounded, None
+            else:
+                active_val, active_p = pr, pp
 
             matrix.append(
                 CorrelationCell(
                     var_x=kx,
                     var_y=ky,
+                    value=active_val,
+                    p_value=active_p,
                     pearson_r=pr,
                     pearson_p_value=pp,
                     spearman_rho=sr,
                     spearman_p_value=sp,
-                    covariance=_safe_float(cov_val, 2),
+                    covariance=cov_rounded,
                     sample_size=n_pair,
                 )
             )
 
+            if i < j and n_pair >= 3:
+                direction: Literal["positive", "negative", "neutral"] = (
+                    "positive" if active_val > 0 else ("negative" if active_val < 0 else "neutral")
+                )
+                abs_corr = abs(pr) if method == "covariance" else abs(active_val)
+                strength: Literal["strong", "moderate", "weak"] = (
+                    "strong" if abs_corr >= 0.65 else ("moderate" if abs_corr >= 0.35 else "weak")
+                )
+                notable_candidates.append(
+                    NotableCorrelationPair(
+                        var_x=kx,
+                        var_y=ky,
+                        label_x=label_by_key[kx],
+                        label_y=label_by_key[ky],
+                        value=active_val,
+                        p_value=active_p,
+                        sample_size=n_pair,
+                        direction=direction,
+                        strength=strength,
+                    )
+                )
+
+    notable_pairs = sorted(
+        notable_candidates, key=lambda item: abs(item.value), reverse=True
+    )[:6]
+
     valid_keys = [k for k, _ in available_specs]
-    resolved_x = x_var if x_var in valid_keys else valid_keys[0]
-    resolved_y = y_var if y_var in valid_keys else valid_keys[1]
+    if x_var in valid_keys and y_var in valid_keys:
+        resolved_x, resolved_y = x_var, y_var
+    elif notable_pairs:
+        resolved_x = x_var if x_var in valid_keys else notable_pairs[0].var_x
+        resolved_y = y_var if y_var in valid_keys else notable_pairs[0].var_y
+    else:
+        resolved_x = x_var if x_var in valid_keys else valid_keys[0]
+        resolved_y = y_var if y_var in valid_keys else valid_keys[1]
 
     scatter_df = df[[resolved_x, resolved_y]].dropna()
     if len(scatter_df) > 300:
@@ -469,9 +642,11 @@ def get_correlations(
 
     return CorrelationsResponse(
         dataset=dataset,
+        method=method,
         filters=filters,
         variables=[CorrelationVariableMeta(key=k, label=lbl) for k, lbl in available_specs],
         matrix=matrix,
+        notable_pairs=notable_pairs,
         scatter_x=resolved_x,
         scatter_y=resolved_y,
         scatter_points=scatter_points,

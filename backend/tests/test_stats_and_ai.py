@@ -298,14 +298,21 @@ def test_descriptive_stats_and_correlations(stage6_client):
     assert net_var["count"] == 15
     assert net_var["iqr"] == pytest.approx(net_var["q3"] - net_var["q1"], abs=0.05)
     assert len(net_var["histogram"]) >= 3
+    assert len(desc["frequency_distributions"]) >= 1
+    pm_freq = [g for g in desc["frequency_distributions"] if g["field"] == "payment_method"][0]
+    assert pm_freq["total_count"] == 15
 
     corr_resp = client.get(
-        "/api/statistics/correlations", params={"dataset": "branch_metrics"}
+        "/api/statistics/correlations",
+        params={"dataset": "branch_metrics", "method": "spearman"},
     )
     assert corr_resp.status_code == 200
     corr = corr_resp.json()
+    assert corr["method"] == "spearman"
     assert len(corr["variables"]) == 6
     assert len(corr["matrix"]) == 36
+    assert len(corr["notable_pairs"]) >= 1
+    assert corr["notable_pairs"][0]["direction"] in ("positive", "negative", "neutral")
     assert len(corr["scatter_points"]) == 3  # 3 branches
 
 

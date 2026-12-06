@@ -56,13 +56,19 @@ def correlation_analysis(
         "replacements",
         "inventory",
     ] = Query(default="branch_metrics"),
+    method: Literal["pearson", "spearman", "covariance"] = Query(default="pearson"),
     x_var: str | None = Query(default=None),
     y_var: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> CorrelationsResponse:
-    """Compute Pearson, Spearman, covariance matrices and scatter pairs."""
+    """Compute Pearson, Spearman, covariance matrices, notable pairs, and scatter points."""
     return stats_service.get_correlations(
-        db=db, dataset=dataset, filters=filters, x_var=x_var, y_var=y_var
+        db=db,
+        dataset=dataset,
+        filters=filters,
+        x_var=x_var,
+        y_var=y_var,
+        method=method,
     )
 
 

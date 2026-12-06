@@ -80,9 +80,10 @@ export async function fetchCorrelations(
   dataset: string,
   params: AnalyticsQueryParams = {},
   xVar?: string,
-  yVar?: string
+  yVar?: string,
+  method: "pearson" | "spearman" | "covariance" = "pearson"
 ): Promise<CorrelationsResponse> {
-  const query: Record<string, string> = { ...cleanParams(params), dataset };
+  const query: Record<string, string> = { ...cleanParams(params), dataset, method };
   if (xVar) query.x_var = xVar;
   if (yVar) query.y_var = yVar;
   const { data } = await apiClient.get<CorrelationsResponse>(
