@@ -295,12 +295,14 @@ def test_descriptive_stats_and_correlations(stage6_client):
     desc = desc_resp.json()
     assert desc["row_count"] == 15
     net_var = [v for v in desc["variables"] if v["variable"] == "net_amount"][0]
+    assert net_var["unit"] == "₹"
     assert net_var["count"] == 15
     assert net_var["iqr"] == pytest.approx(net_var["q3"] - net_var["q1"], abs=0.05)
     assert len(net_var["histogram"]) >= 3
     assert len(desc["frequency_distributions"]) >= 1
     pm_freq = [g for g in desc["frequency_distributions"] if g["field"] == "payment_method"][0]
     assert pm_freq["total_count"] == 15
+    assert pm_freq["unit"] == "records"
 
     corr_resp = client.get(
         "/api/statistics/correlations",
@@ -309,7 +311,9 @@ def test_descriptive_stats_and_correlations(stage6_client):
     assert corr_resp.status_code == 200
     corr = corr_resp.json()
     assert corr["method"] == "spearman"
+    assert corr["metric_unit"] == "dimensionless"
     assert len(corr["variables"]) == 6
+    assert any(v["key"] == "net_revenue" and v["unit"] == "₹" for v in corr["variables"])
     assert len(corr["matrix"]) == 36
     assert len(corr["notable_pairs"]) >= 1
     assert corr["notable_pairs"][0]["direction"] in ("positive", "negative", "neutral")

@@ -37,9 +37,15 @@ import {
   CorrelationsResponse,
   DescriptiveStatsResponse,
   NotableCorrelationPair,
+  ScatterPoint,
   VariableDescriptiveStats,
 } from "../types/intelligence";
-import { formatINR, formatNumber } from "../utils/format";
+import { formatNumber, formatPercent } from "../utils/format";
+import {
+  formatAxisTick,
+  formatMetricValue,
+  resolveMetricUnit,
+} from "../utils/metricUnits";
 import { computeDateWindow, resolveAnchorEndDate } from "../utils/timeframe";
 
 type ViewMode = "owner" | "analyst";
@@ -64,95 +70,73 @@ const CORRELATION_SCOPES = [
   { value: "inventory", label: "Inventory" },
 ];
 
-const CURRENCY_VARIABLES = new Set([
-  "net_amount",
-  "gross_amount",
-  "discount_amount",
-  "net_revenue",
-  "cogs",
-  "unit_price",
-  "unit_cost",
-  "selling_price",
-  "cost_price",
-  "wastage_value",
-  "replacement_value",
-  "stock_value",
-]);
-
 const METRIC_GUIDES: Array<{ term: string; short: string; retailMeaning: string }> = [
   {
-    term: "n (Count)",
+    term: "n (records)",
     short: "Total non-empty observations",
     retailMeaning: "Number of records included after date and branch filters.",
   },
   {
-    term: "Mean",
+    term: "Mean (data unit)",
     short: "Arithmetic average",
     retailMeaning: "Sum divided by count; sensitive to rare bulk orders or spikes.",
   },
   {
-    term: "Median",
+    term: "Median (data unit)",
     short: "Middle (50th percentile) value",
     retailMeaning: "Best reflection of a typical bill, SKU, or write-off without outlier distortion.",
   },
   {
-    term: "Mode",
+    term: "Mode (data unit)",
     short: "Most frequent value",
     retailMeaning: "Commonest price point, pack size, or transaction total.",
   },
   {
     term: "Std Dev & CV %",
-    short: "Spread around the mean (CV = Std Dev / |Mean| × 100)",
+    short: "Spread around the mean (CV = Std Dev / |Mean| × 100%)",
     retailMeaning: "CV < 20% = steady; 20–50% = moderate swings; > 50% = wide variation.",
   },
   {
-    term: "IQR (Q3 − Q1)",
-    short: "Middle-50% spread (75th − 25th percentile)",
+    term: "IQR (data unit)",
+    short: "Middle-50% spread (Q3 − Q1)",
     retailMeaning: "Shows the core operating range ignoring top/bottom 25% extremes.",
   },
   {
-    term: "Skewness & Kurtosis",
-    short: "Tail asymmetry & peak/outlier heaviness",
-    retailMeaning: "Skew > 0.75 flags rare high spikes pulling the upper tail right.",
+    term: "Skew & Kurtosis (index)",
+    short: "Dimensionless tail asymmetry & peak heaviness",
+    retailMeaning: "Not Rupees or counts—Skew > 0.75 flags rare high spikes pulling the upper tail.",
   },
   {
-    term: "Frequency",
+    term: "Frequency (records, %)",
     short: "Category & bin counts / % shares",
-    retailMeaning: "Shows which payment methods, reasons, or price ranges happen most often.",
+    retailMeaning: "Shows how many records fall into each payment method, reason, or bin.",
   },
   {
     term: "Pearson / Spearman / Cov",
-    short: "Linear (r), rank (ρ), and raw co-movement",
-    retailMeaning: "Measures whether two metrics rise or fall together (not causation).",
+    short: "Dimensionless r/ρ (-1 to +1) or unit×unit covariance",
+    retailMeaning: "Measures whether two metrics rise or fall together (association, not causation).",
   },
 ];
 
 const TABLE_HEADER_TIPS: Record<string, string> = {
-  n: "Number of valid records analyzed.",
-  Mean: "Arithmetic average (can be pulled by rare large spikes).",
-  Median: "Middle value (50% above, 50% below) — best measure of a typical entry.",
-  Mode: "Most frequently occurring number.",
-  Min: "Lowest recorded value in the filtered range.",
-  Max: "Highest recorded value in the filtered range.",
-  "Std Dev": "Typical distance from the mean.",
-  IQR: "Interquartile Range (Q3 - Q1): spread of the middle 50% of records.",
-  "CV %": "Coefficient of Variation (Std Dev / |Mean| × 100): <20% steady, 20-50% moderate, >50% wide swings.",
-  Skew: "Tail asymmetry: >0.75 means occasional high spikes pull the upper tail.",
-  Kurtosis: "Tail heaviness: high positive values indicate more extreme outliers.",
+  Unit: "Measurement unit for this metric (₹, units, %, hours, days).",
+  n: "Sample size in records.",
+  Mean: "Arithmetic average in the variable's unit.",
+  Median: "Middle value (50th percentile) in the variable's unit.",
+  Mode: "Most frequently occurring value in the variable's unit.",
+  Min: "Lowest recorded value in the variable's unit.",
+  Max: "Highest recorded value in the variable's unit.",
+  "Std Dev": "Typical spread around the mean in the variable's unit.",
+  IQR: "Interquartile Range (Q3 - Q1) in the variable's unit.",
+  "CV %": "Coefficient of Variation (%) = Std Dev / |Mean| × 100. <20% steady, 20-50% moderate, >50% wide swings.",
+  Skew: "Dimensionless index of tail asymmetry (>0.75 = right tail spikes).",
+  Kurtosis: "Dimensionless index of tail heaviness / outlier extremity.",
 };
 
-function isCurrencyVariable(variableName: string): boolean {
-  return CURRENCY_VARIABLES.has(variableName);
-}
-
-function formatStatValue(variableName: string, val: number | null | undefined): string {
-  if (val === null || val === undefined || !Number.isFinite(val)) {
-    return "—";
-  }
-  if (isCurrencyVariable(variableName)) {
-    return formatINR(val, true);
-  }
-  return formatNumber(val);
+function labelWithUnit(label: string, unit: string): string {
+  if (!unit) return label;
+  if (label.includes(`(${unit})`)) return label;
+  return `${label} (${unit})`;
 }
 
 function getConsistencyClassification(cvPct: number | null | undefined): {
@@ -171,20 +155,20 @@ function getConsistencyClassification(cvPct: number | null | undefined): {
     return {
       label: "Steady",
       badgeClass: "bg-[#27B78A]/15 text-[#27B78A]",
-      summary: `Low variability (${cvPct.toFixed(1)}% CV) — day-to-day figures stay tightly clustered.`,
+      summary: `Low variability (${formatPercent(cvPct, 1)} CV) — day-to-day figures stay tightly clustered.`,
     };
   }
   if (cvPct <= 50) {
     return {
       label: "Moderate swings",
       badgeClass: "bg-[#55A6F6]/15 text-[#55A6F6]",
-      summary: `Moderate variability (${cvPct.toFixed(1)}% CV) — normal retail ups and downs across items/days.`,
+      summary: `Moderate variability (${formatPercent(cvPct, 1)} CV) — normal retail ups and downs across items/days.`,
     };
   }
   return {
     label: "Wide swings",
     badgeClass: "bg-[#F4AD4E]/15 text-[#F4AD4E]",
-    summary: `High variability (${cvPct.toFixed(1)}% CV) — values vary widely from small entries to large peaks.`,
+    summary: `High variability (${formatPercent(cvPct, 1)} CV) — values vary widely from small entries to large peaks.`,
   };
 }
 
@@ -196,7 +180,7 @@ function getTopPairFallback(
   if (corrData.notable_pairs && corrData.notable_pairs.length > 0) {
     return corrData.notable_pairs[0];
   }
-  const labelMap = new Map(corrData.variables.map((v) => [v.key, v.label]));
+  const metaMap = new Map(corrData.variables.map((v) => [v.key, v]));
   let best: NotableCorrelationPair | null = null;
   for (const cell of corrData.matrix) {
     if (cell.var_x >= cell.var_y || cell.sample_size < 3) continue;
@@ -214,12 +198,22 @@ function getTopPairFallback(
           : cell.pearson_p_value;
     if (!Number.isFinite(val)) continue;
     if (!best || Math.abs(val) > Math.abs(best.value)) {
+      const mx = metaMap.get(cell.var_x);
+      const my = metaMap.get(cell.var_y);
+      const ux = resolveMetricUnit(cell.var_x, mx?.unit);
+      const uy = resolveMetricUnit(cell.var_y, my?.unit);
       const absCorr = Math.abs(method === "covariance" ? cell.pearson_r : val);
       best = {
         var_x: cell.var_x,
         var_y: cell.var_y,
-        label_x: labelMap.get(cell.var_x) || cell.var_x,
-        label_y: labelMap.get(cell.var_y) || cell.var_y,
+        label_x: mx?.label || cell.var_x,
+        label_y: my?.label || cell.var_y,
+        unit_x: ux,
+        unit_y: uy,
+        metric_unit:
+          method === "covariance"
+            ? `${ux || "unit"} × ${uy || "unit"}`
+            : "dimensionless",
         value: val,
         p_value: pVal,
         sample_size: cell.sample_size,
@@ -235,6 +229,7 @@ const BoxplotSvg: React.FC<{ stat: VariableDescriptiveStats; brandColor: string 
   stat,
   brandColor,
 }) => {
+  const unit = resolveMetricUnit(stat.variable, stat.unit);
   const span = stat.max - stat.min;
   const toX = (val: number) =>
     span <= 0 ? 180 : 24 + ((val - stat.min) / span) * 312;
@@ -246,14 +241,19 @@ const BoxplotSvg: React.FC<{ stat: VariableDescriptiveStats; brandColor: string 
   const xMax = toX(stat.max);
 
   return (
-    <svg viewBox="0 0 360 92" className="h-24 w-full" role="img" aria-label={`Boxplot for ${stat.label}`}>
-      <line x1={xMin} y1={42} x2={xQ1} y2={42} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
-      <line x1={xQ3} y1={42} x2={xMax} y2={42} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
-      <line x1={xMin} y1={30} x2={xMin} y2={54} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
-      <line x1={xMax} y1={30} x2={xMax} y2={54} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
+    <svg
+      viewBox="0 0 360 96"
+      className="h-24 w-full"
+      role="img"
+      aria-label={`Boxplot for ${stat.label} (${unit || "value"})`}
+    >
+      <line x1={xMin} y1={40} x2={xQ1} y2={40} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
+      <line x1={xQ3} y1={40} x2={xMax} y2={40} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
+      <line x1={xMin} y1={28} x2={xMin} y2={52} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
+      <line x1={xMax} y1={28} x2={xMax} y2={52} stroke="currentColor" strokeWidth={2} className="text-ink-secondary" />
       <rect
         x={Math.min(xQ1, xQ3)}
-        y={22}
+        y={20}
         width={Math.max(4, Math.abs(xQ3 - xQ1))}
         height={40}
         rx={6}
@@ -262,17 +262,106 @@ const BoxplotSvg: React.FC<{ stat: VariableDescriptiveStats; brandColor: string 
         stroke={brandColor}
         strokeWidth={2}
       />
-      <line x1={xMed} y1={22} x2={xMed} y2={62} stroke="#27B78A" strokeWidth={2.5} />
-      <text x={24} y={82} fontSize="10" fill="currentColor" className="text-ink-secondary">
-        Min: {formatStatValue(stat.variable, stat.min)}
+      <line x1={xMed} y1={20} x2={xMed} y2={60} stroke="#27B78A" strokeWidth={2.5} />
+      <text x={20} y={82} fontSize="10" fill="currentColor" className="text-ink-secondary">
+        Min: {formatMetricValue(stat.min, stat.variable, unit, { compact: unit === "₹" })}
       </text>
       <text x={180} y={82} fontSize="10" textAnchor="middle" fill="#27B78A" fontWeight="600">
-        Med: {formatStatValue(stat.variable, stat.median)}
+        Med: {formatMetricValue(stat.median, stat.variable, unit, { compact: unit === "₹" })}
       </text>
-      <text x={336} y={82} fontSize="10" textAnchor="end" fill="currentColor" className="text-ink-secondary">
-        Max: {formatStatValue(stat.variable, stat.max)}
+      <text x={340} y={82} fontSize="10" textAnchor="end" fill="currentColor" className="text-ink-secondary">
+        Max: {formatMetricValue(stat.max, stat.variable, unit, { compact: unit === "₹" })}
       </text>
     </svg>
+  );
+};
+
+interface HistogramChartProps {
+  stat: VariableDescriptiveStats;
+  colors: {
+    brand: string;
+    grid: string;
+    axis: string;
+    tooltipBg: string;
+    tooltipBorder: string;
+  };
+  heightClass?: string;
+}
+
+const DistributionHistogramChart: React.FC<HistogramChartProps> = ({
+  stat,
+  colors,
+  heightClass = "h-64",
+}) => {
+  const unit = resolveMetricUnit(stat.variable, stat.unit);
+  const totalCount = Math.max(1, stat.count);
+  const chartRows = useMemo(
+    () =>
+      stat.histogram.map((bin) => ({
+        ...bin,
+        share_pct: Number(((bin.count / totalCount) * 100).toFixed(1)),
+      })),
+    [stat.histogram, totalCount]
+  );
+
+  return (
+    <div className={`${heightClass} w-full`}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={chartRows} margin={{ top: 8, right: 12, left: 12, bottom: 24 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} vertical={false} />
+          <XAxis
+            dataKey="bin_label"
+            tick={{ fill: colors.axis, fontSize: 10 }}
+            axisLine={false}
+            tickLine={false}
+            label={{
+              value: labelWithUnit(stat.label, unit),
+              position: "insideBottom",
+              offset: -14,
+              fill: colors.axis,
+              fontSize: 11,
+            }}
+          />
+          <YAxis
+            tickFormatter={(v) => formatNumber(Number(v))}
+            tick={{ fill: colors.axis, fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+            width={58}
+            label={{
+              value: "Frequency (records)",
+              angle: -90,
+              position: "insideLeft",
+              style: { textAnchor: "middle", fill: colors.axis, fontSize: 11 },
+            }}
+          />
+          <Tooltip
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const item = payload[0].payload as (typeof chartRows)[number];
+              return (
+                <div
+                  style={{
+                    backgroundColor: colors.tooltipBg,
+                    borderColor: colors.tooltipBorder,
+                  }}
+                  className="rounded-xl border px-3 py-2 text-xs shadow-md"
+                >
+                  <div className="font-semibold text-ink-primary">
+                    Range: {formatMetricValue(item.bin_start, stat.variable, unit, { precise: false })} –{" "}
+                    {formatMetricValue(item.bin_end, stat.variable, unit, { precise: false })}
+                  </div>
+                  <div className="mt-1 text-brand font-bold tabular-nums">
+                    Frequency: {formatNumber(item.count)} records ({formatPercent(item.share_pct, 1)})
+                  </div>
+                </div>
+              );
+            }}
+          />
+          <Bar dataKey="count" name="Frequency (records)" fill={colors.brand} radius={[5, 5, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
   );
 };
 
@@ -292,46 +381,55 @@ const FrequencyBreakdownSection: React.FC<{
           </h2>
           <p className="text-xs text-ink-secondary">
             {ownerFriendly
-              ? "What customers and stores record most often in this dataset"
-              : "Top observed counts and share percentages across categorical fields"}
+              ? "Record counts (records) and share (%) of what customers and stores record most often"
+              : "Observed frequency in records and percentage share (%) across categorical fields"}
           </p>
         </div>
+        <span className="rounded-full bg-elevated px-2.5 py-1 text-[11px] font-semibold text-ink-secondary">
+          Unit: records (% share)
+        </span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {groups.map((grp) => (
-          <div
-            key={grp.field}
-            className="rounded-xl border border-borderc bg-elevated/35 p-4"
-          >
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink-primary">{grp.label}</span>
-              <span className="text-[11px] text-ink-secondary tabular-nums">
-                n = {formatNumber(grp.total_count)}
-              </span>
+        {groups.map((grp) => {
+          const unitLabel = grp.unit || "records";
+          return (
+            <div
+              key={grp.field}
+              className="rounded-xl border border-borderc bg-elevated/35 p-4"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink-primary">{grp.label}</span>
+                <span className="text-[11px] text-ink-secondary tabular-nums">
+                  {formatNumber(grp.total_count)} {unitLabel}
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {grp.items.slice(0, 5).map((item) => {
+                  const itemUnit = item.unit || unitLabel;
+                  return (
+                    <div key={item.value} className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium text-ink-primary">
+                          {item.value}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-ink-secondary tabular-nums">
+                          {formatNumber(item.count)} {itemUnit} ({formatPercent(item.share_pct, 1)})
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-borderc">
+                        <div
+                          style={{ width: `${Math.min(100, Math.max(2, item.share_pct))}%` }}
+                          className="h-full rounded-full bg-brand"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            <div className="space-y-2.5">
-              {grp.items.slice(0, 5).map((item) => (
-                <div key={item.value} className="space-y-1 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium text-ink-primary">
-                      {item.value}
-                    </span>
-                    <span className="shrink-0 text-[11px] text-ink-secondary tabular-nums">
-                      {formatNumber(item.count)} ({item.share_pct.toFixed(1)}%)
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-borderc">
-                    <div
-                      style={{ width: `${Math.min(100, Math.max(2, item.share_pct))}%` }}
-                      className="h-full rounded-full bg-brand"
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </section>
   );
@@ -435,6 +533,10 @@ export const StatisticsPage: React.FC = () => {
     );
   }, [descData, selectedVar]);
 
+  const activeUnit = activeVarStats
+    ? resolveMetricUnit(activeVarStats.variable, activeVarStats.unit)
+    : "";
+
   const colors = useMemo(
     () => ({
       brand: resolvedTheme === "dark" ? "#9185FF" : "#7565F6",
@@ -454,13 +556,54 @@ export const StatisticsPage: React.FC = () => {
     return map;
   }, [corrData]);
 
+  const corrVarMetaMap = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; unit?: string }>();
+    for (const v of corrData?.variables || []) {
+      map.set(v.key, v);
+    }
+    return map;
+  }, [corrData]);
+
   const topPair = useMemo(
     () => getTopPairFallback(corrData, corrMethod),
     [corrData, corrMethod]
   );
 
+  const scatterMeta = useMemo(() => {
+    const xKey = corrData?.scatter_x || "";
+    const yKey = corrData?.scatter_y || "";
+    const xMeta = corrVarMetaMap.get(xKey);
+    const yMeta = corrVarMetaMap.get(yKey);
+    const xUnit = resolveMetricUnit(xKey, xMeta?.unit);
+    const yUnit = resolveMetricUnit(yKey, yMeta?.unit);
+    const xLabel = labelWithUnit(xMeta?.label || xKey, xUnit);
+    const yLabel = labelWithUnit(yMeta?.label || yKey, yUnit);
+    const pairCell = corrLookup.get(`${xKey}__${yKey}`);
+    const pairScore =
+      corrMethod === "spearman"
+        ? pairCell?.spearman_rho
+        : corrMethod === "covariance"
+          ? pairCell?.covariance
+          : pairCell?.pearson_r;
+    const scoreScale =
+      corrMethod === "covariance"
+        ? `${xUnit || "unit"} × ${yUnit || "unit"}`
+        : "dimensionless (-1 to +1)";
+    return {
+      xKey,
+      yKey,
+      xUnit,
+      yUnit,
+      xLabel,
+      yLabel,
+      pairScore,
+      scoreScale,
+    };
+  }, [corrData, corrVarMetaMap, corrLookup, corrMethod]);
+
   const ownerInsights = useMemo(() => {
     if (!activeVarStats) return null;
+    const unit = resolveMetricUnit(activeVarStats.variable, activeVarStats.unit);
     const consistency = getConsistencyClassification(activeVarStats.cv_pct);
     const hasHighSpikes =
       activeVarStats.skewness > 0.75 ||
@@ -468,12 +611,12 @@ export const StatisticsPage: React.FC = () => {
       activeVarStats.outliers_count > 0;
 
     const varTitle = activeVarStats.label.replace(/\s*\([^)]*\)\s*/g, "").trim();
-    const medianStr = formatStatValue(activeVarStats.variable, activeVarStats.median);
-    const meanStr = formatStatValue(activeVarStats.variable, activeVarStats.mean);
-    const q1Str = formatStatValue(activeVarStats.variable, activeVarStats.q1);
-    const q3Str = formatStatValue(activeVarStats.variable, activeVarStats.q3);
-    const iqrStr = formatStatValue(activeVarStats.variable, activeVarStats.iqr);
-    const maxStr = formatStatValue(activeVarStats.variable, activeVarStats.max);
+    const medianStr = formatMetricValue(activeVarStats.median, activeVarStats.variable, unit);
+    const meanStr = formatMetricValue(activeVarStats.mean, activeVarStats.variable, unit);
+    const q1Str = formatMetricValue(activeVarStats.q1, activeVarStats.variable, unit);
+    const q3Str = formatMetricValue(activeVarStats.q3, activeVarStats.variable, unit);
+    const iqrStr = formatMetricValue(activeVarStats.iqr, activeVarStats.variable, unit);
+    const maxStr = formatMetricValue(activeVarStats.max, activeVarStats.variable, unit);
 
     let relationshipCard: {
       headline: string;
@@ -493,12 +636,16 @@ export const StatisticsPage: React.FC = () => {
     } else {
       const cleanX = topPair.label_x.replace(/\s*\([^)]*\)\s*/g, "").trim();
       const cleanY = topPair.label_y.replace(/\s*\([^)]*\)\s*/g, "").trim();
+      const ux = resolveMetricUnit(topPair.var_x, topPair.unit_x);
+      const uy = resolveMetricUnit(topPair.var_y, topPair.unit_y);
       const scopeNoun =
-        corrScope === "branch_metrics" ? "Across branches" : `Within ${corrScope.replace("_", " ")}`;
+        corrScope === "branch_metrics"
+          ? "Across branches"
+          : `Within ${corrScope.replace("_", " ")}`;
       const moveVerb =
         topPair.direction === "negative"
-          ? `higher ${cleanX} tends to move with lower ${cleanY}`
-          : `higher ${cleanX} tends to move together with higher ${cleanY}`;
+          ? `higher ${cleanX} (${ux || "value"}) tends to move with lower ${cleanY} (${uy || "value"})`
+          : `higher ${cleanX} (${ux || "value"}) tends to move together with higher ${cleanY} (${uy || "value"})`;
       const strengthText =
         topPair.strength === "strong"
           ? "Strong link"
@@ -507,12 +654,12 @@ export const StatisticsPage: React.FC = () => {
             : "Mild link";
       const metricTag =
         corrMethod === "covariance"
-          ? `cov = ${topPair.value.toFixed(1)}`
-          : `${corrMethod === "spearman" ? "ρ" : "r"} = ${topPair.value.toFixed(2)}`;
+          ? `cov = ${topPair.value.toFixed(1)} (${topPair.metric_unit || "cov"})`
+          : `${corrMethod === "spearman" ? "ρ" : "r"} = ${topPair.value.toFixed(2)} (dimensionless)`;
 
       relationshipCard = {
-        headline: `${cleanX} ↔ ${cleanY}`,
-        badge: `${strengthText} (${metricTag})`,
+        headline: `${cleanX} (${ux || "val"}) ↔ ${cleanY} (${uy || "val"})`,
+        badge: `${strengthText} · ${metricTag}`,
         badgeClass:
           topPair.direction === "negative"
             ? "bg-rose-500/15 text-rose-500"
@@ -522,6 +669,7 @@ export const StatisticsPage: React.FC = () => {
     }
 
     return {
+      unit,
       varTitle,
       medianStr,
       meanStr,
@@ -536,11 +684,12 @@ export const StatisticsPage: React.FC = () => {
   }, [activeVarStats, topPair, corrScope, corrMethod]);
 
   const frequencyGroups = descData?.frequency_distributions || [];
-  const isEmptyDataset = !loading && (!descData || descData.row_count === 0 || descData.variables.length === 0);
+  const isEmptyDataset =
+    !loading && (!descData || descData.row_count === 0 || descData.variables.length === 0);
 
   return (
     <div className="space-y-6">
-      {/* Control Bar: Mode Toggle + Dataset + Correlation Scope + Recompute */}
+      {/* Control Bar */}
       <div className="insightx-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
         <div className="flex flex-wrap items-center gap-3">
           {/* Owner vs Analyst Mode Toggle */}
@@ -668,14 +817,17 @@ export const StatisticsPage: React.FC = () => {
           {/* OWNER MODE */}
           {viewMode === "owner" && activeVarStats && ownerInsights && (
             <>
-              {/* Metric Focus Bar */}
               <div className="insightx-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-3.5">
                 <div>
                   <h2 className="text-sm font-bold text-ink-primary">
-                    Plain-language retail summary · {DATASETS.find((d) => d.value === dataset)?.label}
+                    Plain-language retail summary ·{" "}
+                    {DATASETS.find((d) => d.value === dataset)?.label}
                   </h2>
                   <p className="text-xs text-ink-secondary tabular-nums">
-                    Based on {formatNumber(descData?.row_count || 0)} database records · Select a metric to inspect
+                    Based on {formatNumber(descData?.row_count || 0)} records · Active unit:{" "}
+                    <span className="font-semibold text-brand">
+                      {ownerInsights.unit || "dimensionless"}
+                    </span>
                   </p>
                 </div>
 
@@ -686,22 +838,24 @@ export const StatisticsPage: React.FC = () => {
                     onChange={(e) => setSelectedVar(e.target.value)}
                     className="rounded-xl border border-borderc bg-elevated px-3 py-1.5 text-xs font-semibold text-ink-primary focus:border-brand focus:outline-none"
                   >
-                    {descData?.variables.map((v) => (
-                      <option key={v.variable} value={v.variable} className="bg-card">
-                        {v.label}
-                      </option>
-                    ))}
+                    {descData?.variables.map((v) => {
+                      const u = resolveMetricUnit(v.variable, v.unit);
+                      return (
+                        <option key={v.variable} value={v.variable} className="bg-card">
+                          {labelWithUnit(v.label, u)}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               </div>
 
               {/* 4 Plain-Language Retail Summary Cards */}
               <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {/* 1. Typical Value */}
                 <div className="insightx-card rounded-2xl p-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-ink-secondary">
-                      1. Typical Value
+                      1. Typical Value ({ownerInsights.unit || "value"})
                     </span>
                     <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand-soft text-brand">
                       <TrendingUp className="h-4 w-4" />
@@ -718,11 +872,10 @@ export const StatisticsPage: React.FC = () => {
                   </p>
                 </div>
 
-                {/* 2. Consistency */}
                 <div className="insightx-card rounded-2xl p-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-ink-secondary">
-                      2. Consistency
+                      2. Consistency (CV % & IQR in {ownerInsights.unit || "value"})
                     </span>
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ${ownerInsights.consistency.badgeClass}`}
@@ -734,7 +887,7 @@ export const StatisticsPage: React.FC = () => {
                   <div className="mt-3 text-lg font-bold text-ink-primary tabular-nums">
                     Middle 50%: {ownerInsights.q1Str} – {ownerInsights.q3Str}
                     <span className="ml-2 text-xs font-medium text-ink-secondary">
-                      (spread {ownerInsights.iqrStr})
+                      (IQR: {ownerInsights.iqrStr})
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
@@ -744,11 +897,10 @@ export const StatisticsPage: React.FC = () => {
                   </p>
                 </div>
 
-                {/* 3. Unusual Spikes */}
                 <div className="insightx-card rounded-2xl p-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-ink-secondary">
-                      3. Unusual Spikes
+                      3. Unusual Spikes ({ownerInsights.unit || "value"})
                     </span>
                     <div
                       className={`flex h-8 w-8 items-center justify-center rounded-xl ${
@@ -766,18 +918,17 @@ export const StatisticsPage: React.FC = () => {
                     </span>
                     {activeVarStats.outliers_count > 0 && (
                       <span className="rounded-full bg-[#F4AD4E]/15 px-2 py-0.5 text-[11px] font-semibold text-[#F4AD4E] tabular-nums">
-                        {formatNumber(activeVarStats.outliers_count)} outlier{activeVarStats.outliers_count === 1 ? "" : "s"}
+                        {formatNumber(activeVarStats.outliers_count)} outlier records
                       </span>
                     )}
                   </div>
                   <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
                     {ownerInsights.hasHighSpikes
-                      ? `A few unusually high entries—up to ${ownerInsights.maxStr}—pull the upper tail out compared to the typical ${ownerInsights.medianStr} (skew ${activeVarStats.skewness.toFixed(2)}).`
+                      ? `A few unusually high entries—up to ${ownerInsights.maxStr}—pull the upper tail out compared to the typical ${ownerInsights.medianStr} (skewness index ${activeVarStats.skewness.toFixed(2)}, dimensionless).`
                       : `Values are fairly balanced without extreme upper spikes compared to the typical ${ownerInsights.medianStr}.`}
                   </p>
                 </div>
 
-                {/* 4. What Moves Together */}
                 <div className="insightx-card rounded-2xl p-5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold uppercase tracking-wider text-ink-secondary">
@@ -799,15 +950,16 @@ export const StatisticsPage: React.FC = () => {
                 </div>
               </section>
 
-              {/* Simple Distribution Chart in Owner Mode */}
+              {/* Frequency Distribution Chart in Owner Mode */}
               <section className="insightx-card rounded-2xl p-5">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold text-ink-primary">
-                      How {ownerInsights.varTitle} values are distributed
+                      How {ownerInsights.varTitle} ({ownerInsights.unit || "value"}) is distributed
                     </h2>
                     <p className="text-xs text-ink-secondary">
-                      Taller bars show the ranges that happen most frequently across your store data
+                      X-axis: {labelWithUnit(activeVarStats.label, ownerInsights.unit)} · Y-axis:
+                      Frequency in records (hover bars for counts and % share)
                     </p>
                   </div>
                   <button
@@ -818,27 +970,13 @@ export const StatisticsPage: React.FC = () => {
                     Open full Analyst Mode →
                   </button>
                 </div>
-                <div className="h-60 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={activeVarStats.histogram}>
-                      <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} vertical={false} />
-                      <XAxis dataKey="bin_label" tick={{ fill: colors.axis, fontSize: 10 }} axisLine={false} tickLine={false} />
-                      <YAxis tick={{ fill: colors.axis, fontSize: 11 }} axisLine={false} tickLine={false} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: colors.tooltipBg,
-                          borderColor: colors.tooltipBorder,
-                          borderRadius: "12px",
-                          fontSize: "12px",
-                        }}
-                      />
-                      <Bar dataKey="count" name="Entries" fill={colors.brand} radius={[5, 5, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                <DistributionHistogramChart
+                  stat={activeVarStats}
+                  colors={colors}
+                  heightClass="h-64"
+                />
               </section>
 
-              {/* Frequency Breakdown in Owner Mode */}
               <FrequencyBreakdownSection groups={frequencyGroups} ownerFriendly />
             </>
           )}
@@ -846,7 +984,7 @@ export const StatisticsPage: React.FC = () => {
           {/* ANALYST MODE */}
           {viewMode === "analyst" && (
             <>
-              {/* Compact Executive Takeaways Banner in Analyst Mode */}
+              {/* Compact Executive Takeaways Banner */}
               {activeVarStats && ownerInsights && (
                 <section className="insightx-card rounded-2xl p-4">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4 text-xs">
@@ -860,7 +998,7 @@ export const StatisticsPage: React.FC = () => {
                     </div>
                     <div className="rounded-xl border border-borderc bg-elevated/40 px-3.5 py-2.5">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
-                        Consistency
+                        Consistency ({ownerInsights.unit || "value"})
                       </div>
                       <div className="mt-1 font-bold text-ink-primary tabular-nums">
                         {ownerInsights.consistency.label} · IQR {ownerInsights.iqrStr}
@@ -868,10 +1006,10 @@ export const StatisticsPage: React.FC = () => {
                     </div>
                     <div className="rounded-xl border border-borderc bg-elevated/40 px-3.5 py-2.5">
                       <div className="text-[10px] font-bold uppercase tracking-wider text-ink-secondary">
-                        Upper Tail & Spikes
+                        Spikes & Shape
                       </div>
                       <div className="mt-1 font-bold text-ink-primary tabular-nums">
-                        Max {ownerInsights.maxStr} · Skew {activeVarStats.skewness}
+                        Max {ownerInsights.maxStr} · Skew {activeVarStats.skewness.toFixed(2)} (index)
                       </div>
                     </div>
                     <div className="rounded-xl border border-borderc bg-elevated/40 px-3.5 py-2.5">
@@ -886,18 +1024,16 @@ export const StatisticsPage: React.FC = () => {
                 </section>
               )}
 
-              {/* Collapsible Metric Reference Guide */}
+              {/* Collapsible Metric Guide */}
               {showGuide && (
                 <section className="insightx-card rounded-2xl p-5">
-                  <div className="mb-3 flex items-center justify-between">
-                    <div>
-                      <h2 className="text-sm font-bold text-ink-primary">
-                        Statistical Metric & Interpretation Guide
-                      </h2>
-                      <p className="text-xs text-ink-secondary">
-                        What each precision metric measures and how to interpret it in retail operations
-                      </p>
-                    </div>
+                  <div className="mb-3">
+                    <h2 className="text-sm font-bold text-ink-primary">
+                      Statistical Metric & Unit Reference Guide
+                    </h2>
+                    <p className="text-xs text-ink-secondary">
+                      Measurement units and practical retail interpretation for every column
+                    </p>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {METRIC_GUIDES.map((g) => (
@@ -914,7 +1050,7 @@ export const StatisticsPage: React.FC = () => {
                 </section>
               )}
 
-              {/* Descriptive Statistics 12-Column Precision Table */}
+              {/* Descriptive Statistics Table */}
               <section className="insightx-card rounded-2xl overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-borderc px-5 py-3.5">
                   <div>
@@ -922,7 +1058,8 @@ export const StatisticsPage: React.FC = () => {
                       Descriptive statistics · {dataset}
                     </h2>
                     <p className="text-xs text-ink-secondary tabular-nums">
-                      {formatNumber(descData?.row_count || 0)} database observations analyzed via NumPy & SciPy · Hover column headers for meaning
+                      {formatNumber(descData?.row_count || 0)} records analyzed via NumPy & SciPy ·
+                      Values formatted in each variable&apos;s unit
                     </p>
                   </div>
                 </div>
@@ -932,6 +1069,9 @@ export const StatisticsPage: React.FC = () => {
                     <thead className="border-b border-borderc bg-elevated text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
                       <tr>
                         <th className="px-3 py-2.5">Variable</th>
+                        <th title={TABLE_HEADER_TIPS.Unit} className="px-3 py-2.5">
+                          Unit
+                        </th>
                         {(
                           [
                             "n",
@@ -961,50 +1101,64 @@ export const StatisticsPage: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-borderc/70">
-                      {descData?.variables.map((v) => (
-                        <tr
-                          key={v.variable}
-                          onClick={() => setSelectedVar(v.variable)}
-                          className={`cursor-pointer hover:bg-elevated/50 ${
-                            activeVarStats?.variable === v.variable ? "bg-brand-soft/40" : ""
-                          }`}
-                        >
-                          <td className="px-3 py-2.5 font-semibold text-ink-primary">
-                            {v.label}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">{formatNumber(v.count)}</td>
-                          <td className="px-3 py-2.5 text-right font-semibold text-brand">
-                            {formatStatValue(v.variable, v.mean)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {formatStatValue(v.variable, v.median)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {v.mode !== null && v.mode !== undefined
-                              ? formatStatValue(v.variable, v.mode)
-                              : "—"}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {formatStatValue(v.variable, v.min)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {formatStatValue(v.variable, v.max)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {formatStatValue(v.variable, v.std_dev)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {formatStatValue(v.variable, v.iqr)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            {v.cv_pct !== null && v.cv_pct !== undefined && Number.isFinite(v.cv_pct)
-                              ? `${v.cv_pct}%`
-                              : "—"}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">{v.skewness}</td>
-                          <td className="px-3 py-2.5 text-right">{v.kurtosis}</td>
-                        </tr>
-                      ))}
+                      {descData?.variables.map((v) => {
+                        const unit = resolveMetricUnit(v.variable, v.unit);
+                        return (
+                          <tr
+                            key={v.variable}
+                            onClick={() => setSelectedVar(v.variable)}
+                            className={`cursor-pointer hover:bg-elevated/50 ${
+                              activeVarStats?.variable === v.variable ? "bg-brand-soft/40" : ""
+                            }`}
+                          >
+                            <td className="px-3 py-2.5 font-semibold text-ink-primary">
+                              {v.label}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className="inline-flex rounded-full bg-elevated px-2 py-0.5 text-[10px] font-semibold text-brand">
+                                {unit || "dimless"}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {formatNumber(v.count)} records
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold text-brand">
+                              {formatMetricValue(v.mean, v.variable, unit)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {formatMetricValue(v.median, v.variable, unit)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {v.mode !== null && v.mode !== undefined
+                                ? formatMetricValue(v.mode, v.variable, unit)
+                                : "—"}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {formatMetricValue(v.min, v.variable, unit)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {formatMetricValue(v.max, v.variable, unit)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {formatMetricValue(v.std_dev, v.variable, unit)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {formatMetricValue(v.iqr, v.variable, unit)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {v.cv_pct !== null && v.cv_pct !== undefined && Number.isFinite(v.cv_pct)
+                                ? formatPercent(v.cv_pct, 1)
+                                : "—"}
+                            </td>
+                            <td className="px-3 py-2.5 text-right" title="Dimensionless index">
+                              {v.skewness.toFixed(2)}
+                            </td>
+                            <td className="px-3 py-2.5 text-right" title="Dimensionless index">
+                              {v.kurtosis.toFixed(2)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1017,12 +1171,12 @@ export const StatisticsPage: React.FC = () => {
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h2 className="text-base font-bold text-ink-primary">
-                          Frequency histogram · {activeVarStats.label}
+                          Frequency histogram · {labelWithUnit(activeVarStats.label, activeUnit)}
                         </h2>
                         <p className="text-xs text-ink-secondary tabular-nums">
-                          Range {formatStatValue(activeVarStats.variable, activeVarStats.range)} · Variance{" "}
-                          {formatNumber(activeVarStats.variance)} ·{" "}
-                          {formatNumber(activeVarStats.outliers_count)} IQR outliers flagged
+                          Range {formatMetricValue(activeVarStats.range, activeVarStats.variable, activeUnit)} ·
+                          Variance {formatNumber(activeVarStats.variance)} ({activeUnit || "unit"}²) ·{" "}
+                          {formatNumber(activeVarStats.outliers_count)} IQR outliers (records)
                         </p>
                       </div>
                       <select
@@ -1031,41 +1185,37 @@ export const StatisticsPage: React.FC = () => {
                         onChange={(e) => setSelectedVar(e.target.value)}
                         className="rounded-lg border border-borderc bg-elevated px-2.5 py-1 text-xs font-semibold text-ink-primary"
                       >
-                        {descData?.variables.map((v) => (
-                          <option key={v.variable} value={v.variable} className="bg-card">
-                            {v.label}
-                          </option>
-                        ))}
+                        {descData?.variables.map((v) => {
+                          const u = resolveMetricUnit(v.variable, v.unit);
+                          return (
+                            <option key={v.variable} value={v.variable} className="bg-card">
+                              {labelWithUnit(v.label, u)}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 
-                    <div className="h-64 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={activeVarStats.histogram}>
-                          <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} vertical={false} />
-                          <XAxis dataKey="bin_label" tick={{ fill: colors.axis, fontSize: 10 }} axisLine={false} tickLine={false} />
-                          <YAxis tick={{ fill: colors.axis, fontSize: 11 }} axisLine={false} tickLine={false} />
-                          <Tooltip
-                            contentStyle={{
-                              backgroundColor: colors.tooltipBg,
-                              borderColor: colors.tooltipBorder,
-                              borderRadius: "12px",
-                              fontSize: "12px",
-                            }}
-                          />
-                          <Bar dataKey="count" name="Observations" fill={colors.brand} radius={[5, 5, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
+                    <DistributionHistogramChart
+                      stat={activeVarStats}
+                      colors={colors}
+                      heightClass="h-64"
+                    />
                   </div>
 
                   <div className="insightx-card flex flex-col justify-between rounded-2xl p-5 lg:col-span-5">
                     <div>
-                      <h2 className="text-base font-bold text-ink-primary">
-                        Quartile & boxplot profile
-                      </h2>
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-base font-bold text-ink-primary">
+                          Quartile & boxplot profile
+                        </h2>
+                        <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold text-brand">
+                          Unit: {activeUnit || "dimensionless"}
+                        </span>
+                      </div>
                       <p className="mt-0.5 text-xs text-ink-secondary">
-                        Five-number summary & percentile spread for {activeVarStats.label}
+                        Five-number summary & IQR spread for{" "}
+                        {labelWithUnit(activeVarStats.label, activeUnit)}
                       </p>
                       <div className="mt-4 rounded-xl border border-borderc bg-elevated/40 p-3">
                         <BoxplotSvg stat={activeVarStats} brandColor={colors.brand} />
@@ -1074,12 +1224,12 @@ export const StatisticsPage: React.FC = () => {
 
                     <div className="mt-4 grid grid-cols-3 gap-2.5 text-xs tabular-nums">
                       {[
-                        ["P10", formatStatValue(activeVarStats.variable, activeVarStats.p10)],
-                        ["Q1 (25%)", formatStatValue(activeVarStats.variable, activeVarStats.q1)],
-                        ["Median", formatStatValue(activeVarStats.variable, activeVarStats.median)],
-                        ["Q3 (75%)", formatStatValue(activeVarStats.variable, activeVarStats.q3)],
-                        ["P90", formatStatValue(activeVarStats.variable, activeVarStats.p90)],
-                        ["IQR", formatStatValue(activeVarStats.variable, activeVarStats.iqr)],
+                        ["P10", formatMetricValue(activeVarStats.p10, activeVarStats.variable, activeUnit)],
+                        ["Q1 (25%)", formatMetricValue(activeVarStats.q1, activeVarStats.variable, activeUnit)],
+                        ["Median", formatMetricValue(activeVarStats.median, activeVarStats.variable, activeUnit)],
+                        ["Q3 (75%)", formatMetricValue(activeVarStats.q3, activeVarStats.variable, activeUnit)],
+                        ["P90", formatMetricValue(activeVarStats.p90, activeVarStats.variable, activeUnit)],
+                        ["IQR", formatMetricValue(activeVarStats.iqr, activeVarStats.variable, activeUnit)],
                       ].map(([lbl, val]) => (
                         <div key={String(lbl)} className="rounded-xl border border-borderc bg-elevated/40 p-2.5">
                           <div className="text-[10px] font-semibold uppercase text-ink-secondary">
@@ -1106,7 +1256,9 @@ export const StatisticsPage: React.FC = () => {
                           Correlation & covariance matrix
                         </h2>
                         <p className="text-xs text-ink-secondary">
-                          Click any matrix cell or notable pair to plot its scatter relationship
+                          {corrMethod === "covariance"
+                            ? "Covariance (unit_x × unit_y) — unscaled co-movement"
+                            : `${corrMethod === "pearson" ? "Pearson r" : "Spearman ρ"}: dimensionless index (-1.00 to +1.00)`}
                         </p>
                       </div>
                       <div className="inline-flex rounded-lg border border-borderc bg-elevated p-0.5 text-xs">
@@ -1140,12 +1292,13 @@ export const StatisticsPage: React.FC = () => {
                               setScatterX(np.var_x);
                               setScatterY(np.var_y);
                             }}
+                            title={`Scale: ${np.metric_unit || "dimensionless"} (n = ${np.sample_size} records)`}
                             className="rounded-full border border-borderc bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-ink-primary hover:border-brand hover:text-brand tabular-nums"
                           >
                             {np.var_x} ↔ {np.var_y}:{" "}
                             {corrMethod === "covariance"
-                              ? np.value.toFixed(1)
-                              : np.value.toFixed(2)}
+                              ? `${np.value.toFixed(1)} (${np.metric_unit || "cov"})`
+                              : `${np.value.toFixed(2)} (idx)`}
                           </button>
                         ))}
                       </div>
@@ -1155,65 +1308,79 @@ export const StatisticsPage: React.FC = () => {
                       <table className="w-full border-collapse text-[11px] tabular-nums">
                         <thead>
                           <tr>
-                            <th className="p-2 text-left text-ink-secondary">Variable</th>
-                            {corrData.variables.map((v) => (
-                              <th key={v.key} className="p-2 text-center font-semibold text-ink-secondary">
-                                {v.key}
-                              </th>
-                            ))}
+                            <th className="p-2 text-left text-ink-secondary">Variable (unit)</th>
+                            {corrData.variables.map((v) => {
+                              const u = resolveMetricUnit(v.key, v.unit);
+                              return (
+                                <th key={v.key} className="p-2 text-center font-semibold text-ink-secondary">
+                                  {v.key}
+                                  {u ? <span className="block text-[9px] font-normal">({u})</span> : null}
+                                </th>
+                              );
+                            })}
                           </tr>
                         </thead>
                         <tbody>
-                          {corrData.variables.map((vx) => (
-                            <tr key={vx.key}>
-                              <td className="p-2 font-semibold text-ink-primary">{vx.key}</td>
-                              {corrData.variables.map((vy) => {
-                                const cell = corrLookup.get(`${vx.key}__${vy.key}`);
-                                const val =
-                                  corrMethod === "pearson"
-                                    ? cell?.pearson_r ?? 0
-                                    : corrMethod === "spearman"
-                                      ? cell?.spearman_rho ?? 0
-                                      : cell?.covariance ?? 0;
-                                const pVal =
-                                  corrMethod === "pearson"
-                                    ? cell?.pearson_p_value
-                                    : corrMethod === "spearman"
-                                      ? cell?.spearman_p_value
-                                      : undefined;
-                                const mag =
-                                  corrMethod === "covariance"
-                                    ? 0.12
-                                    : Math.min(0.6, Math.abs(val) * 0.55);
-                                const bg =
-                                  corrMethod === "covariance"
-                                    ? "rgba(117,101,246,0.10)"
-                                    : val >= 0
-                                      ? `rgba(39, 183, 138, ${mag})`
-                                      : `rgba(239, 68, 68, ${mag})`;
-                                return (
-                                  <td
-                                    key={vy.key}
-                                    onClick={() => {
-                                      if (vx.key !== vy.key) {
-                                        setScatterX(vx.key);
-                                        setScatterY(vy.key);
+                          {corrData.variables.map((vx) => {
+                            const ux = resolveMetricUnit(vx.key, vx.unit);
+                            return (
+                              <tr key={vx.key}>
+                                <td className="p-2 font-semibold text-ink-primary">
+                                  {vx.key} {ux ? <span className="text-[10px] text-ink-secondary">({ux})</span> : null}
+                                </td>
+                                {corrData.variables.map((vy) => {
+                                  const uy = resolveMetricUnit(vy.key, vy.unit);
+                                  const cell = corrLookup.get(`${vx.key}__${vy.key}`);
+                                  const val =
+                                    corrMethod === "pearson"
+                                      ? cell?.pearson_r ?? 0
+                                      : corrMethod === "spearman"
+                                        ? cell?.spearman_rho ?? 0
+                                        : cell?.covariance ?? 0;
+                                  const pVal =
+                                    corrMethod === "pearson"
+                                      ? cell?.pearson_p_value
+                                      : corrMethod === "spearman"
+                                        ? cell?.spearman_p_value
+                                        : undefined;
+                                  const mag =
+                                    corrMethod === "covariance"
+                                      ? 0.12
+                                      : Math.min(0.6, Math.abs(val) * 0.55);
+                                  const bg =
+                                    corrMethod === "covariance"
+                                      ? "rgba(117,101,246,0.10)"
+                                      : val >= 0
+                                        ? `rgba(39, 183, 138, ${mag})`
+                                        : `rgba(239, 68, 68, ${mag})`;
+                                  const unitInfo =
+                                    corrMethod === "covariance"
+                                      ? `${ux || "unit"} × ${uy || "unit"}`
+                                      : "dimensionless";
+                                  return (
+                                    <td
+                                      key={vy.key}
+                                      onClick={() => {
+                                        if (vx.key !== vy.key) {
+                                          setScatterX(vx.key);
+                                          setScatterY(vy.key);
+                                        }
+                                      }}
+                                      title={
+                                        pVal !== undefined && pVal !== null
+                                          ? `${vx.label} vs ${vy.label}: ${val.toFixed(3)} (${unitInfo}), p = ${pVal}, n = ${cell?.sample_size ?? 0} records`
+                                          : `${vx.label} vs ${vy.label}: ${val.toFixed(2)} (${unitInfo}), n = ${cell?.sample_size ?? 0} records`
                                       }
-                                    }}
-                                    title={
-                                      pVal !== undefined && pVal !== null
-                                        ? `${vx.label} vs ${vy.label}: p = ${pVal} (n = ${cell?.sample_size ?? 0})`
-                                        : `${vx.label} vs ${vy.label} (n = ${cell?.sample_size ?? 0})`
-                                    }
-                                    style={{ backgroundColor: bg }}
-                                    className="cursor-pointer border border-borderc/60 p-2 text-center font-semibold text-ink-primary"
-                                  >
-                                    {corrMethod === "covariance" ? val.toFixed(1) : val.toFixed(2)}
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          ))}
+                                      style={{ backgroundColor: bg }}
+                                      className="cursor-pointer border border-borderc/60 p-2 text-center font-semibold text-ink-primary"
+                                    >
+                                      {corrMethod === "covariance" ? val.toFixed(1) : val.toFixed(2)}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1221,7 +1388,18 @@ export const StatisticsPage: React.FC = () => {
 
                   <div className="insightx-card rounded-2xl p-5 lg:col-span-5">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-base font-bold text-ink-primary">Scatter plot</h2>
+                      <div>
+                        <h2 className="text-base font-bold text-ink-primary">Scatter plot</h2>
+                        <p className="text-[11px] text-ink-secondary tabular-nums">
+                          {scatterMeta.pairScore !== undefined
+                            ? `${corrMethod === "pearson" ? "r" : corrMethod === "spearman" ? "ρ" : "cov"} = ${
+                                corrMethod === "covariance"
+                                  ? scatterMeta.pairScore.toFixed(1)
+                                  : scatterMeta.pairScore.toFixed(2)
+                              } (${scatterMeta.scoreScale})`
+                            : "Select X and Y variables"}
+                        </p>
+                      </div>
                       <div className="flex items-center gap-1.5 text-xs">
                         <select
                           aria-label="Scatter X variable"
@@ -1229,11 +1407,14 @@ export const StatisticsPage: React.FC = () => {
                           onChange={(e) => setScatterX(e.target.value)}
                           className="rounded-lg border border-borderc bg-elevated px-2 py-1 font-medium text-ink-primary"
                         >
-                          {corrData.variables.map((v) => (
-                            <option key={v.key} value={v.key} className="bg-card">
-                              X: {v.key}
-                            </option>
-                          ))}
+                          {corrData.variables.map((v) => {
+                            const u = resolveMetricUnit(v.key, v.unit);
+                            return (
+                              <option key={v.key} value={v.key} className="bg-card">
+                                X: {v.key} {u ? `(${u})` : ""}
+                              </option>
+                            );
+                          })}
                         </select>
                         <select
                           aria-label="Scatter Y variable"
@@ -1241,29 +1422,85 @@ export const StatisticsPage: React.FC = () => {
                           onChange={(e) => setScatterY(e.target.value)}
                           className="rounded-lg border border-borderc bg-elevated px-2 py-1 font-medium text-ink-primary"
                         >
-                          {corrData.variables.map((v) => (
-                            <option key={v.key} value={v.key} className="bg-card">
-                              Y: {v.key}
-                            </option>
-                          ))}
+                          {corrData.variables.map((v) => {
+                            const u = resolveMetricUnit(v.key, v.unit);
+                            return (
+                              <option key={v.key} value={v.key} className="bg-card">
+                                Y: {v.key} {u ? `(${u})` : ""}
+                              </option>
+                            );
+                          })}
                         </select>
                       </div>
                     </div>
 
                     <div className="h-64 w-full">
                       <ResponsiveContainer width="100%" height="100%">
-                        <ScatterChart margin={{ top: 10, right: 12, bottom: 10, left: 4 }}>
+                        <ScatterChart margin={{ top: 10, right: 14, bottom: 24, left: 14 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
-                          <XAxis type="number" dataKey="x" name={corrData.scatter_x} tick={{ fill: colors.axis, fontSize: 10 }} />
-                          <YAxis type="number" dataKey="y" name={corrData.scatter_y} tick={{ fill: colors.axis, fontSize: 10 }} />
+                          <XAxis
+                            type="number"
+                            dataKey="x"
+                            name={scatterMeta.xLabel}
+                            tickFormatter={(v) =>
+                              formatAxisTick(Number(v), scatterMeta.xKey, scatterMeta.xUnit)
+                            }
+                            tick={{ fill: colors.axis, fontSize: 10 }}
+                            label={{
+                              value: scatterMeta.xLabel,
+                              position: "insideBottom",
+                              offset: -14,
+                              fill: colors.axis,
+                              fontSize: 10,
+                            }}
+                          />
+                          <YAxis
+                            type="number"
+                            dataKey="y"
+                            name={scatterMeta.yLabel}
+                            tickFormatter={(v) =>
+                              formatAxisTick(Number(v), scatterMeta.yKey, scatterMeta.yUnit)
+                            }
+                            tick={{ fill: colors.axis, fontSize: 10 }}
+                            width={62}
+                            label={{
+                              value: scatterMeta.yLabel,
+                              angle: -90,
+                              position: "insideLeft",
+                              style: { textAnchor: "middle", fill: colors.axis, fontSize: 10 },
+                            }}
+                          />
                           <ZAxis range={[40, 40]} />
                           <Tooltip
                             cursor={{ strokeDasharray: "3 3" }}
-                            contentStyle={{
-                              backgroundColor: colors.tooltipBg,
-                              borderColor: colors.tooltipBorder,
-                              borderRadius: "12px",
-                              fontSize: "12px",
+                            content={({ active, payload }) => {
+                              if (!active || !payload?.length) return null;
+                              const pt = payload[0].payload as ScatterPoint;
+                              return (
+                                <div
+                                  style={{
+                                    backgroundColor: colors.tooltipBg,
+                                    borderColor: colors.tooltipBorder,
+                                  }}
+                                  className="rounded-xl border px-3 py-2 text-xs shadow-md"
+                                >
+                                  {pt.label && (
+                                    <div className="mb-1 font-bold text-ink-primary">{pt.label}</div>
+                                  )}
+                                  <div className="text-ink-secondary tabular-nums">
+                                    <span className="font-semibold text-ink-primary">
+                                      {scatterMeta.xLabel}:
+                                    </span>{" "}
+                                    {formatMetricValue(pt.x, scatterMeta.xKey, scatterMeta.xUnit)}
+                                  </div>
+                                  <div className="text-ink-secondary tabular-nums">
+                                    <span className="font-semibold text-ink-primary">
+                                      {scatterMeta.yLabel}:
+                                    </span>{" "}
+                                    {formatMetricValue(pt.y, scatterMeta.yKey, scatterMeta.yUnit)}
+                                  </div>
+                                </div>
+                              );
                             }}
                           />
                           <Scatter data={corrData.scatter_points} fill={colors.brand} />

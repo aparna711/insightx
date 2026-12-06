@@ -190,6 +190,7 @@ export interface HistogramBin {
 export interface VariableDescriptiveStats {
   variable: string;
   label: string;
+  unit?: string;
   count: number;
   mean: number;
   median: number;
@@ -215,11 +216,13 @@ export interface FrequencyValueItem {
   value: string;
   count: number;
   share_pct: number;
+  unit?: string;
 }
 
 export interface CategoryFrequencyGroup {
   field: string;
   label: string;
+  unit?: string;
   total_count: number;
   items: FrequencyValueItem[];
 }
@@ -250,6 +253,9 @@ export interface NotableCorrelationPair {
   var_y: string;
   label_x: string;
   label_y: string;
+  unit_x?: string;
+  unit_y?: string;
+  metric_unit?: string;
   value: number;
   p_value?: number | null;
   sample_size: number;
@@ -266,8 +272,9 @@ export interface ScatterPoint {
 export interface CorrelationsResponse {
   dataset: string;
   method?: "pearson" | "spearman" | "covariance";
+  metric_unit?: string;
   filters: AnalyticsFilters;
-  variables: Array<{ key: string; label: string }>;
+  variables: Array<{ key: string; label: string; unit?: string }>;
   matrix: CorrelationCell[];
   notable_pairs?: NotableCorrelationPair[];
   scatter_x: string;

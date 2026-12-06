@@ -23,6 +23,7 @@ class VariableDescriptiveStats(BaseModel):
 
     variable: str
     label: str
+    unit: str = ""
     count: int
     mean: float
     median: float
@@ -50,6 +51,7 @@ class FrequencyValueItem(BaseModel):
     value: str
     count: int
     share_pct: float
+    unit: str = "records"
 
 
 class CategoryFrequencyGroup(BaseModel):
@@ -57,6 +59,7 @@ class CategoryFrequencyGroup(BaseModel):
 
     field: str
     label: str
+    unit: str = "records"
     total_count: int
     items: list[FrequencyValueItem]
 
@@ -93,6 +96,9 @@ class NotableCorrelationPair(BaseModel):
     var_y: str
     label_x: str
     label_y: str
+    unit_x: str = ""
+    unit_y: str = ""
+    metric_unit: str = "dimensionless"
     value: float
     p_value: float | None = None
     sample_size: int
@@ -111,6 +117,7 @@ class ScatterPoint(BaseModel):
 class CorrelationVariableMeta(BaseModel):
     key: str
     label: str
+    unit: str = ""
 
 
 class CorrelationsResponse(BaseModel):
@@ -118,6 +125,7 @@ class CorrelationsResponse(BaseModel):
 
     dataset: str
     method: Literal["pearson", "spearman", "covariance"] = "pearson"
+    metric_unit: str = "dimensionless"
     filters: AnalyticsFilters
     variables: list[CorrelationVariableMeta]
     matrix: list[CorrelationCell]

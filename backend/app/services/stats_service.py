@@ -91,6 +91,41 @@ DATASET_NUMERIC_COLUMNS: dict[str, list[tuple[str, str]]] = {
 }
 
 
+VARIABLE_UNITS: dict[str, str] = {
+    "net_amount": "₹",
+    "gross_amount": "₹",
+    "discount_amount": "₹",
+    "total_items": "items",
+    "net_revenue": "₹",
+    "cogs": "₹",
+    "quantity": "units",
+    "unit_price": "₹",
+    "unit_cost": "₹",
+    "selling_price": "₹",
+    "cost_price": "₹",
+    "gst_rate": "%",
+    "shelf_life_days": "days",
+    "wastage_value": "₹",
+    "quantity_wasted": "units",
+    "resolution_hours": "hours",
+    "replacement_value": "₹",
+    "quantity_replaced": "units",
+    "closing_stock": "units",
+    "stock_value": "₹",
+    "sold_qty": "units",
+    "wasted_qty": "units",
+    "reorder_level": "units",
+    "transactions": "records",
+    "complaints": "records",
+    "floor_area_sqft": "sq ft",
+}
+
+
+def _resolve_unit(variable: str) -> str:
+    """Resolve canonical display unit for a numerical or branch metric variable."""
+    return VARIABLE_UNITS.get(variable, "")
+
+
 def _safe_float(val: Any, ndigits: int = 4) -> float:
     """Convert numeric scalar to finite rounded float (0.0 fallback for NaN/Inf)."""
     try:
@@ -241,6 +276,7 @@ def _compute_variable_stats(
     return VariableDescriptiveStats(
         variable=variable,
         label=label,
+        unit=_resolve_unit(variable),
         count=n,
         mean=_safe_float(mean_val, 2),
         median=_safe_float(median_val, 2),
@@ -375,12 +411,14 @@ def _load_frequency_distributions(
                     value=val_str,
                     count=cnt,
                     share_pct=round((cnt / total_count) * 100.0, 2),
+                    unit="records",
                 )
             )
         groups.append(
             CategoryFrequencyGroup(
                 field=field_key,
                 label=label,
+                unit="records",
                 total_count=total_count,
                 items=items,
             )
@@ -528,8 +566,14 @@ def get_correlations(
         return CorrelationsResponse(
             dataset=dataset,
             method=method,
+            metric_unit="cov" if method == "covariance" else "dimensionless",
             filters=filters,
-            variables=[CorrelationVariableMeta(key=k, label=lbl) for k, lbl in available_specs],
+            variables=[
+                CorrelationVariableMeta(
+                    key=k, label=lbl, unit=_resolve_unit(k)
+                )
+                for k, lbl in available_specs
+            ],
             matrix=[],
             notable_pairs=[],
             scatter_x=available_specs[0][0] if available_specs else "",
@@ -597,12 +641,20 @@ def get_correlations(
                 strength: Literal["strong", "moderate", "weak"] = (
                     "strong" if abs_corr >= 0.65 else ("moderate" if abs_corr >= 0.35 else "weak")
                 )
+                ux = _resolve_unit(kx) or "unit"
+                uy = _resolve_unit(ky) or "unit"
+                pair_metric_unit = (
+                    f"{ux} × {uy}" if method == "covariance" else "dimensionless"
+                )
                 notable_candidates.append(
                     NotableCorrelationPair(
                         var_x=kx,
                         var_y=ky,
                         label_x=label_by_key[kx],
                         label_y=label_by_key[ky],
+                        unit_x=_resolve_unit(kx),
+                        unit_y=_resolve_unit(ky),
+                        metric_unit=pair_metric_unit,
                         value=active_val,
                         p_value=active_p,
                         sample_size=n_pair,
@@ -643,8 +695,12 @@ def get_correlations(
     return CorrelationsResponse(
         dataset=dataset,
         method=method,
+        metric_unit="cov (unit_x × unit_y)" if method == "covariance" else "dimensionless",
         filters=filters,
-        variables=[CorrelationVariableMeta(key=k, label=lbl) for k, lbl in available_specs],
+        variables=[
+            CorrelationVariableMeta(key=k, label=lbl, unit=_resolve_unit(k))
+            for k, lbl in available_specs
+        ],
         matrix=matrix,
         notable_pairs=notable_pairs,
         scatter_x=resolved_x,
