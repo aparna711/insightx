@@ -195,6 +195,11 @@ class HypothesisTestResponse(BaseModel):
     group_summaries: list[HypothesisGroupSummary]
     chart_type: Literal["bar", "scatter", "grouped_bar"]
     chart_data: list[dict[str, Any]]
+    metric_unit: str = ""
+    x_unit: str = ""
+    y_unit: str = ""
+    x_label: str = ""
+    y_label: str = ""
 
 
 class HypothesisPresetItem(BaseModel):

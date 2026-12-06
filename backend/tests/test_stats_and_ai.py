@@ -329,14 +329,14 @@ def test_all_hypothesis_tests_on_live_data(stage6_client):
     assert len(presets.json()) >= 4
 
     test_cases = [
-        ("anova", "Does average revenue differ significantly across cities?"),
-        ("independent_t", "Does basket net revenue differ between Hypermarket and Supermarket?"),
-        ("paired_t", "Is there a paired shift between opening and closing stock?"),
-        ("chi_square", "Is payment method associated with city?"),
-        ("pearson", "Is basket discount correlated with net amount?"),
-        ("spearman", "Is there a monotonic relationship between discount and net amount?"),
+        ("anova", "Does average revenue differ significantly across cities?", "₹"),
+        ("independent_t", "Does basket net revenue differ between Hypermarket and Supermarket?", "₹"),
+        ("paired_t", "Is there a paired shift between opening and closing stock?", "units"),
+        ("chi_square", "Is payment method associated with city?", "records"),
+        ("pearson", "Is basket discount correlated with net amount?", "₹"),
+        ("spearman", "Is there a monotonic relationship between discount and net amount?", "₹"),
     ]
-    for test_type, question in test_cases:
+    for test_type, question, expected_unit in test_cases:
         resp = client.post(
             "/api/statistics/hypothesis-test",
             json={
@@ -353,6 +353,10 @@ def test_all_hypothesis_tests_on_live_data(stage6_client):
         assert "proven" not in body["statistical_interpretation"].lower()
         assert body["sample_size"] > 0
         assert len(body["chart_data"]) >= 1
+        assert body["metric_unit"] == expected_unit
+        assert body["y_unit"] == expected_unit
+        assert body["x_label"]
+        assert body["y_label"]
 
 
 def test_ai_analyst_grounded_pipeline_with_mocked_gemini(stage6_client, monkeypatch):

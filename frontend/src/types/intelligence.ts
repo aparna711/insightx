@@ -320,6 +320,11 @@ export interface HypothesisTestResponse {
   group_summaries: HypothesisGroupSummary[];
   chart_type: "bar" | "scatter" | "grouped_bar";
   chart_data: Array<Record<string, unknown>>;
+  metric_unit?: string;
+  x_unit?: string;
+  y_unit?: string;
+  x_label?: string;
+  y_label?: string;
 }
 
 export interface StructuredQueryPlan {

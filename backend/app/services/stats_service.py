@@ -907,6 +907,11 @@ def run_hypothesis_test(
             chart_data=[
                 {"group": s.group, "mean": s.mean, "n": s.n} for s in summaries
             ],
+            metric_unit="₹",
+            x_unit="",
+            y_unit="₹",
+            x_label="Comparison Group",
+            y_label=f"Mean {metric_label}",
         )
 
     if chosen == "paired_t":
@@ -998,6 +1003,11 @@ def run_hypothesis_test(
             chart_data=[
                 {"group": s.group, "mean": s.mean, "n": s.n} for s in summaries
             ],
+            metric_unit="units",
+            x_unit="",
+            y_unit="units",
+            x_label="Stock Snapshot Stage",
+            y_label="Mean stock level (units)",
         )
 
     if chosen == "chi_square":
@@ -1098,6 +1108,11 @@ def run_hypothesis_test(
             group_summaries=summaries,
             chart_type="grouped_bar",
             chart_data=chart_rows,
+            metric_unit="records",
+            x_unit="",
+            y_unit="records",
+            x_label=row_dim,
+            y_label="Count (records)",
         )
 
     if chosen in ("pearson", "spearman"):
@@ -1105,7 +1120,8 @@ def run_hypothesis_test(
         if "wastage" in q_lower and "complaint" in q_lower:
             df = _load_branch_metrics_dataframe(db, filters)
             x_col, y_col = "wastage_value", "complaints"
-            x_lbl, y_lbl = "Wastage Value (₹)", "Complaints"
+            x_lbl, y_lbl = "Wastage Value (₹)", "Complaints (records)"
+            x_unit, y_unit = "₹", "records"
         else:
             conds = _sale_timestamp_conditions(filters)
             if filters.category or filters.product_id:
@@ -1120,6 +1136,7 @@ def run_hypothesis_test(
             )
             x_col, y_col = "discount_amount", "net_amount"
             x_lbl, y_lbl = "Discount Amount (₹)", "Net Amount (₹)"
+            x_unit, y_unit = "₹", "₹"
 
         pair = df[[x_col, y_col]].dropna() if not df.empty else pd.DataFrame()
         if len(pair) < 3:
@@ -1180,6 +1197,7 @@ def run_hypothesis_test(
                     mean=_safe_float(np.mean(ax), 2),
                     std_dev=_safe_float(np.std(ax, ddof=1), 2),
                     median=_safe_float(np.median(ax), 2),
+                    extra={"unit": x_unit},
                 ),
                 HypothesisGroupSummary(
                     group=y_lbl,
@@ -1187,6 +1205,7 @@ def run_hypothesis_test(
                     mean=_safe_float(np.mean(ay), 2),
                     std_dev=_safe_float(np.std(ay, ddof=1), 2),
                     median=_safe_float(np.median(ay), 2),
+                    extra={"unit": y_unit},
                 ),
             ],
             chart_type="scatter",
@@ -1194,6 +1213,11 @@ def run_hypothesis_test(
                 {"x": _safe_float(r[x_col], 2), "y": _safe_float(r[y_col], 2)}
                 for _, r in sample_scatter.iterrows()
             ],
+            metric_unit=y_unit,
+            x_unit=x_unit,
+            y_unit=y_unit,
+            x_label=x_lbl,
+            y_label=y_lbl,
         )
 
     # Default / One-way ANOVA across cities (or categories/formats)
@@ -1292,4 +1316,9 @@ def run_hypothesis_test(
         group_summaries=summaries,
         chart_type="bar",
         chart_data=[{"group": s.group, "mean": s.mean, "n": s.n} for s in summaries],
+        metric_unit="₹",
+        x_unit="",
+        y_unit="₹",
+        x_label=group_dim,
+        y_label=f"Mean {metric_name}",
     )
